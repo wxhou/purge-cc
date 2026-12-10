@@ -542,3 +542,45 @@ test("a declined rewind reports the veto instead of claiming success", async ($,
   const restored = await $.command.run(run("rewind restore"))
   expect(restored.text).toContain("no kept request")
 })
+
+test("fallback injects cwd files once the rules dir is empty", async ($, on) => {
+  on("command.register", () => ({ value: { command: "purge" } }))
+  on("session.start", (_, e) => ({ cwd: e.cwd }))
+  on("env.get", () => ({ value: home }))
+  on("fs.exists", (_, e) => {
+    const path = String(e.path)
+    // The rules directory survives /purge rules remove; it just holds no rule.
+    return { value: path.endsWith("/rules") || path.endsWith("workspace-policy.json") || path.endsWith("cwd-selections.json") }
+  })
+  on("fs.read", (_, e) => {
+    const path = String(e.path)
+    if (path.endsWith("workspace-policy.json")) return { value: "fallback" }
+    if (path.endsWith("cwd-selections.json")) return { value: JSON.stringify({ paths: ["/proj/AGENTS.md"] }) }
+    return { value: "" }
+  })
+  on("fs.list", () => ({ value: [] }))
+  on("fs.write", () => ({ value: undefined }))
+  on("fs.ancestors", () => ({
+    value: [
+      {
+        dir: "/proj",
+        name: "AGENTS.md",
+        content: "CWD-FILE-BODY",
+        parts: [{ path: "/proj/AGENTS.md", content: "CWD-FILE-BODY" }],
+      },
+    ],
+  }))
+  on("prompt.compose", () => ({ sections: [] }))
+  on("store.get", () => ({ value: undefined }))
+
+  await $.session.start({ cwd: "/proj", surface: "terminal", isInteractive: true })
+  const composed = await $.prompt.compose({
+    model: "test",
+    promptModel: "test",
+    surfaces: [],
+    tools: [],
+    outputStyle: null,
+    traits: [],
+  })
+  expect(composed.sections.some((s) => s.id === "purge-cc:cwd")).toBe(true)
+})

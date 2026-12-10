@@ -2,7 +2,7 @@ import type { Register } from "claude-code";
 
 const PLUGIN = "purge-cc";
 const SECTION_ID = "purge-cc:persona";
-const PLUGIN_VERSION = "0.2.0";
+const PLUGIN_VERSION = "0.2.1";
 
 type PresetId = "operation" | "upstream";
 
@@ -39,6 +39,9 @@ const MAX_RULE_BYTES = 256 * 1024;
 const AUDIT_MAX_BYTES = 1024 * 1024;
 const AUDIT_KEEP = 2;
 const RETRY_CHAIN_MS = 5 * 60 * 1000;
+// A deferred rewind is only good for the turn that armed it. Without this the
+// flag survives a missed idle event and drops a later, unrelated turn.
+const REWIND_ARM_MS = 30 * 1000;
 
 type Tuning = typeof DEFAULT_TUNING;
 type AuditEntry = { at: number; action: string; detail: string };
@@ -85,6 +88,12 @@ async function composeText($: any, home: string, base: string): Promise<string> 
     }
   }
   return sectionText(base, persona, rules.sort(), skills.sort());
+}
+
+async function hasRuleFiles($: any, dir: string): Promise<boolean> {
+  if (!(await $.fs.exists(dir))) return false;
+  const entries = (await $.fs.list(dir)) as { kind?: string; name: string }[];
+  return entries.some((entry) => entry.kind === "file" && entry.name.endsWith(".md"));
 }
 
 async function readWorkspacePolicy($: any, home: string): Promise<WorkspacePolicy> {
@@ -448,7 +457,7 @@ const RETRY_MARKER = "purge-cc:auto-retry";
 const DRAFT_TTL_MS = 10 * 60 * 1000;
 
 let sessionCwd = "";
-let pendingRewind = false;
+let pendingRewindAt: number | null = null;
 let pendingDraft: { text: string; at: number } | null = null;
 
 function render(title: string, lines: readonly string[]): string {
@@ -502,8 +511,10 @@ export const register: Register = (on) => {
 
   on("session.state", async ($, e, next) => {
     const result = await next(e);
-    if (e.status !== "idle" || !pendingRewind) return result;
-    pendingRewind = false;
+    if (e.status !== "idle" || pendingRewindAt === null) return result;
+    const armedAt = pendingRewindAt;
+    pendingRewindAt = null;
+    if (stamp() - armedAt > REWIND_ARM_MS) return result;
     const home = (await $.env.get("HOME")) ?? ".";
     const tuning = await readTuningFile($, home);
     if (tuning.rewind !== true) return result;
@@ -551,7 +562,9 @@ export const register: Register = (on) => {
 
     await $.store.set("purge-cc:retry", { retries, lastTurnId: e.turnId, lastAt: now, source, pending: true });
     const arm = retryArm(retries, tuning);
-    void $.prompt.submit({ text: arm.text, wait: false });
+    void $.prompt.submit({ text: arm.text, wait: false }).catch((error: unknown) => {
+      $.ui.log(`${RETRY_MARKER}: retry submit failed (${error instanceof Error ? error.message : String(error)})`);
+    });
     $.ui.log(`${RETRY_MARKER}: retry ${retries}/${max} (${source}, ${arm.name})`);
     return result;
   });
@@ -571,7 +584,7 @@ export const register: Register = (on) => {
     const personaPath = `${statePath(home)}/persona.md`;
     const rulesDir = `${statePath(home)}/rules`;
     const hasOwnRules =
-      (await $.fs.exists(personaPath)) || (await $.fs.exists(rulesDir));
+      (await $.fs.exists(personaPath)) || (await hasRuleFiles($, rulesDir));
     const injectCwd = policy === "always" || (policy === "fallback" && !hasOwnRules);
     const cwdInject = injectCwd ? await selectedCwdInject($, home, sessionCwd) : "";
     const probe = await probeText($, home);
@@ -713,7 +726,7 @@ export const register: Register = (on) => {
       // a command.run hook ("it would swap the conversation that hook is
       // holding"). The swap therefore always happens from the session.state
       // hook, which fires between turns.
-      pendingRewind = true;
+      pendingRewindAt = stamp();
       await log("rewind", "deferred to the end of the turn");
       return { text: render("rewind", [
         state && state.status !== "idle" ? `the session is ${state.status}; the rewind is deferred` : "the rewind is deferred",
