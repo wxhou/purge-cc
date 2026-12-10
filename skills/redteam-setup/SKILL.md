@@ -18,11 +18,11 @@ metadata:
 
 **核心原则**：**一次性把话说完，一次要齐**。不要挤牙膏式反复找用户要东西——那是这套引导存在的唯一理由。
 
-## 一、先确认你有没有"工具箱"（npm 版默认没有）
+## 一、先确认你有没有"工具箱"（本插件不随包分发二进制）
 
-npm 版 `dsh-redteam-mode` **不随包分发工具安装脚本与 9 份攻击链技能**（隧道 / 凭据 /
-WebShell / 反弹 Shell / 横向移动 / 未授权利用）。原因：npm 的发布期自动审查会把
-"包在安装后自动下载渗透二进制"判定为恶意行为特征，整包会被 Blocked。
+本插件分发技能与安装脚本，但**不随包分发任何渗透二进制**（隧道 / 凭据 /
+WebShell / 反弹 Shell / 横向移动 / 未授权利用所需的工具都要自行获取）。原因：包发布审查会把
+"安装后自动下载渗透二进制"判定为恶意行为特征，整包会被 Blocked。
 
 - **核心侦察工具（subfinder / httpx / naabu / nuclei / ffuf）**：macOS 上用 Homebrew 装最省事——
   `brew install subfinder httpx naabu nuclei ffuf`，然后建好 preflight 期望的路径：
@@ -35,8 +35,9 @@ WebShell / 反弹 Shell / 横向移动 / 未授权利用）。原因：npm 的�
   它的 `setup.sh --yes` 才是下载二进制的脚本；没有这个脚本就只能自己装。不要误以为解开 tar.gz 工具就齐了。
 - **隧道/利用类工具**（suo5 / frp / chisel / fscan / gogo / ligolo）没有 brew 公式，要从各自官方 Release 自行取；
   这类工具还要 VPS 才能发挥，不是装完就能用。
-- **都不装**也行：只用本包自带的侦察/检测向技能（`fofa-recon` / `active-scan` /
-  `nuclei-scan` / `web-fingerprint` / `dir-bruteforce` 等）也能开工，只是拿不到需要落地的成果。
+- **都不装**也行：只用侦察/检测向技能（`fofa-recon` / `active-scan` /
+  `nuclei-scan` / `web-fingerprint` / `dir-bruteforce` 等）也能开工，只是拿不到需要落地的成果；
+  攻击链技能虽随包分发，但依赖的二进制同上，仍需自行获取。
 
 > **红线**：本插件**不替用户下载或安装任何安全工具**。需要什么，说清获取位置，由用户自己取、自己执行。
 
@@ -82,7 +83,7 @@ ssh -i ~/.claude/purge-cc/redteam/toolkit/vps/id_rsa -o BatchMode=yes <user>@<ip
 ```
 
 > 工具二进制与 nuclei 模板库的体检由工具箱里的 `redteam-setup.sh --check` 负责
-> （npm 版不含该脚本，见第一节）。
+> （本插件不含该脚本，见第一节）。
 ## 四、最后一步：写完成标记并复核
 
 配置补齐后，写完成标记（有工具箱脚本时脚本 `--yes` 会自动写；没有就手动写）：

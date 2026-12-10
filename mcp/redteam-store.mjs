@@ -2872,7 +2872,7 @@ async function handle(message) {
     reply(id, {
       protocolVersion: "2024-11-05",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "purge-cc-redteam", version: "0.2.1" },
+      serverInfo: { name: "purge-cc-redteam", version: "0.2.2" },
     });
     return;
   }
