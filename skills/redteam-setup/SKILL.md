@@ -88,14 +88,14 @@ ssh -i ~/.claude/purge-cc/redteam/toolkit/vps/id_rsa -o BatchMode=yes <user>@<ip
 配置补齐后，写完成标记（有工具箱脚本时脚本 `--yes` 会自动写；没有就手动写）：
 
 ```bash
-mkdir -p "~/.claude/redteam" && date -Is > "~/.claude/redteam/.setup-complete"
+mkdir -p "$HOME/.claude/purge-cc/redteam" && date -Is > "$HOME/.claude/purge-cc/redteam/.setup-complete"
 ```
 
 然后**再跑一次 `redteam_preflight`**，确认：`onboarding.complete=true`、`broken` 为空或只剩用户明确接受降级的项。
 把最终结论按"能用什么 / 缺什么 / 缺的影响是什么"三条报给用户。
 
-**改了 `~/.claude/purge-cc/redteam/.env` 后必须重启 dsh web**，否则当前进程读不到新的环境变量——
-这一步要明确告诉用户（智能体不能替他重启）。
+各技能在每次执行时直接从 `~/.claude/purge-cc/redteam/.env` 读取变量，改完对后续命令立即生效，无需重启；
+但**已经在跑的长驻进程**（隧道、监听器）仍沿用启动时的值，这类需要重启对应进程。
 
 ## 五、用户就是不给某些资源时（降级口径）
 

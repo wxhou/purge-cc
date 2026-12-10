@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -98,6 +98,12 @@ check("asset_query returns the asset", query.text.includes("10.0.0.5"), query.te
 const byPort = await call("redteam_asset_query", { engagement: "测试单位", port: 8080 });
 check("asset_query filters by port", byPort.text.includes("10.0.0.5"), byPort.text);
 
+const wildcard = await call("redteam_asset_query", { engagement: "测试单位", q: "%" });
+check("a percent sign is not a LIKE wildcard", wildcard.text.includes('"total": 0'), wildcard.text);
+
+const underscore = await call("redteam_asset_query", { engagement: "测试单位", q: "_" });
+check("an underscore is not a LIKE wildcard", underscore.text.includes('"total": 0'), underscore.text);
+
 const stats = await call("redteam_asset_stats", { engagement: "测试单位" });
 check("asset_stats counts assets", stats.text.includes('"total": 1'), stats.text);
 
@@ -112,6 +118,14 @@ check("asset_assess writes priority", assess.text.includes("ok"), assess.text);
 
 const assessed = await call("redteam_asset_query", { engagement: "测试单位", scope: "assessed" });
 check("assessed scope filters", assessed.text.includes("10.0.0.5"), assessed.text);
+
+const ghost = await call("redteam_asset_add", { engagement: "9999", ip: "10.9.9.9" });
+check("an unknown engagement id is refused", ghost.isError && ghost.text.includes("not found"), ghost.text);
+
+const dbMode = statSync(join(home, "redteam", "redteam.db")).mode & 0o777;
+check("the store file is owner-only", dbMode === 0o600, `mode ${dbMode.toString(8)}`);
+const dirMode = statSync(join(home, "redteam")).mode & 0o777;
+check("the store directory is owner-only", dirMode === 0o700, `mode ${dirMode.toString(8)}`);
 
 const test = await call("redteam_asset_test", {
   engagement: "测试单位",
@@ -275,6 +289,15 @@ check("agent_slot opens", slots.text.includes('"ok": true'), slots.text);
 
 const preflight = await call("redteam_preflight", {});
 check("preflight reports missing tooling", preflight.text.includes("missing") || preflight.text.includes("broken"), preflight.text);
+
+mkdirSync(join(home, "redteam"), { recursive: true });
+writeFileSync(join(home, "redteam", ".setup-complete"), "");
+const marked = await call("redteam_preflight", {});
+check(
+  "the setup marker ends first-run",
+  marked.text.includes('"first_run": false') && marked.text.includes('"exists": true'),
+  marked.text,
+);
 
 const sessions = await call("redteam_sessions", { engagement: "测试单位" });
 check("sessions overview returns all sections", sessions.text.includes("webshells") && sessions.text.includes("tunnels"), sessions.text);

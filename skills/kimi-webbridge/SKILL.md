@@ -62,7 +62,7 @@ call click '{"action":"click","args":{"ref":"@e12"},"session":"recon1"}'
 call fill  '{"action":"fill","args":{"ref":"@e15","value":"admin"},"session":"recon1"}'
 
 # 截图（返回文件路径，不是 base64）
-call screenshot '{"action":"screenshot","args":{"path":"~/.claude/redteam/engagements/<靶标>/runs/shot.png"},"session":"recon1"}'
+call screenshot '{"action":"screenshot","args":{"path":"~/.claude/purge-cc/redteam/engagements/<靶标>/runs/shot.png"},"session":"recon1"}'
 
 # 抓网络请求（找接口）
 call network '{"action":"network","args":{},"session":"recon1"}'

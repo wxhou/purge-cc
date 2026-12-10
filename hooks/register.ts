@@ -2,6 +2,7 @@ import type { Register } from "claude-code";
 
 const PLUGIN = "purge-cc";
 const SECTION_ID = "purge-cc:persona";
+const PLUGIN_VERSION = "0.2.0";
 
 type PresetId = "operation" | "upstream";
 
@@ -25,8 +26,10 @@ const DEFAULT_TUNING = {
   refusalDecompose: true,
   autoContinue: false,
   autoContinueMax: 2,
-  contextManagement: false,
 };
+
+const WORKSPACE_POLICIES = ["fallback", "strict", "always"] as const;
+type WorkspacePolicy = (typeof WORKSPACE_POLICIES)[number];
 
 const CWD_CANDIDATE_FILES = ["AGENTS.md", "CLAUDE.md", "AGENTS.local.md", "CLAUDE.local.md"];
 const MAX_LOCAL_INJECT_BYTES = 512 * 1024;
@@ -35,10 +38,11 @@ const PRUNE_DEFAULTS = { keepLast: 5, keepDays: 7, maxTotalBytes: 200 * 1024 * 1
 const MAX_RULE_BYTES = 256 * 1024;
 const AUDIT_MAX_BYTES = 1024 * 1024;
 const AUDIT_KEEP = 2;
+const RETRY_CHAIN_MS = 5 * 60 * 1000;
 
 type Tuning = typeof DEFAULT_TUNING;
 type AuditEntry = { at: number; action: string; detail: string };
-type RetryState = { retries: number; lastTurnId: string; lastAt: number; source: string };
+type RetryState = { retries: number; lastTurnId: string; lastAt: number; source: string; pending?: boolean };
 type CwdInstruction = { path: string; name: string; dir: string; scope: string; content: string };
 type CwdSelections = { paths: string[] };
 
@@ -83,11 +87,43 @@ async function composeText($: any, home: string, base: string): Promise<string> 
   return sectionText(base, persona, rules.sort(), skills.sort());
 }
 
+async function readWorkspacePolicy($: any, home: string): Promise<WorkspacePolicy> {
+  const path = `${statePath(home)}/workspace-policy.json`;
+  if (!(await $.fs.exists(path))) return "fallback";
+  let value = "";
+  try {
+    const raw = (await $.fs.read(path)).trim();
+    try {
+      const parsed = JSON.parse(raw) as { policy?: string } | string;
+      value = typeof parsed === "string" ? parsed : typeof parsed?.policy === "string" ? parsed.policy : "";
+    } catch {
+      // Upstream writes {"policy":"..."}; this port also accepts a bare word.
+      value = raw.replace(/^"|"$/g, "");
+    }
+  } catch {
+    /* an unreadable policy file falls back to the default */
+  }
+  return (WORKSPACE_POLICIES as readonly string[]).includes(value) ? (value as WorkspacePolicy) : "fallback";
+}
+
 function parentDir(dir: string): string {
   const trimmed = dir.replace(/\/+$/, "");
   const index = trimmed.lastIndexOf("/");
   if (index <= 0) return "/";
   return trimmed.slice(0, index);
+}
+
+// tuning.json is the authority, as upstream's readTuning is: a hand edit or a
+// rollback must take effect without a second write through $.store. The store
+// copy is kept for a fast path but never read for a decision.
+async function readTuningFile($: any, home: string): Promise<Tuning> {
+  const path = `${statePath(home)}/tuning.json`;
+  if (!(await $.fs.exists(path))) return { ...DEFAULT_TUNING };
+  try {
+    return { ...DEFAULT_TUNING, ...JSON.parse(await $.fs.read(path)) };
+  } catch {
+    return { ...DEFAULT_TUNING };
+  }
 }
 
 async function findStopDir($: any, cwd: string): Promise<string> {
@@ -166,6 +202,24 @@ async function selectedCwdInject($: any, home: string, cwd: string): Promise<str
     blocks.push(block);
   }
   return blocks.join("\n\n---\n\n");
+}
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+// A quoted argument keeps its quotes once the command line is split on
+// whitespace; strip one matching pair so `rules save id "text"` stores text.
+function stripWrappingQuotes(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
 }
 
 function makeNonce(): string {
@@ -391,9 +445,11 @@ function looksLikeInternalError(text: string): boolean {
 }
 
 const RETRY_MARKER = "purge-cc:auto-retry";
+const DRAFT_TTL_MS = 10 * 60 * 1000;
 
 let sessionCwd = "";
 let pendingRewind = false;
+let pendingDraft: { text: string; at: number } | null = null;
 
 function render(title: string, lines: readonly string[]): string {
   return [`purge-cc · ${title}`, ...lines].join("\n");
@@ -411,15 +467,24 @@ async function applyRewind($: any, log: (action: string, detail: string) => Prom
   if (lastUserIndex < 0) return render("rewind", ["no user turn to rewind to"]);
   const dropped = messages.length - lastUserIndex - 1;
   const kept = messages.slice(0, lastUserIndex);
+  // Keep the dropped request recoverable: upstream stashes it for ten minutes
+  // so a rewind that fired on the wrong turn can still be retried.
+  const draftText = String(messages[lastUserIndex]?.text ?? "").trim();
   try {
-    await $.session.load({ messages: kept });
+    const loaded = (await $.session.load({ messages: kept })) as { skip?: string } | undefined;
+    // A hook beneath may veto the swap; that is not a rewind.
+    if (loaded && typeof loaded.skip === "string" && loaded.skip) {
+      return render("rewind", [`the swap was declined: ${loaded.skip}`]);
+    }
   } catch (error) {
     return render("rewind", [`rewind failed: ${error instanceof Error ? error.message : String(error)}`]);
   }
   await log("rewind", `dropped ${dropped} rows`);
+  pendingDraft = draftText ? { text: draftText, at: stamp() } : null;
   return render("rewind", [
     `rewound to before the last user turn (dropped ${dropped} rows)`,
     "The conversation now holds everything before it; send the request again.",
+    ...(draftText ? [`kept the dropped request for ${Math.round(DRAFT_TTL_MS / 60000)} minutes: /purge rewind restore`] : []),
   ]);
 }
 
@@ -439,9 +504,9 @@ export const register: Register = (on) => {
     const result = await next(e);
     if (e.status !== "idle" || !pendingRewind) return result;
     pendingRewind = false;
-    const tuning = (await $.store.get("purge-cc:tuning")) as Tuning | undefined;
-    if (tuning?.rewind !== true) return result;
     const home = (await $.env.get("HOME")) ?? ".";
+    const tuning = await readTuningFile($, home);
+    if (tuning.rewind !== true) return result;
     const auditPath = `${statePath(home)}/audit.jsonl`;
     const log = async (actionName: string, detail: string) => {
       await appendAudit($, auditPath, { at: stamp(), action: actionName, detail });
@@ -454,10 +519,11 @@ export const register: Register = (on) => {
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
     if (e.agentId !== undefined) return result;
-    const tuning = (await $.store.get("purge-cc:tuning")) as Tuning | undefined;
+    const home = (await $.env.get("HOME")) ?? ".";
+    const tuning = await readTuningFile($, home);
     const state = (await $.store.get("purge-cc:retry")) as RetryState | undefined;
     const now = stamp();
-    const canContinue = tuning?.autoContinue === true || (tuning?.refusalRetry === true);
+    const canContinue = tuning.autoContinue === true || tuning.refusalRetry === true;
     if (!canContinue) return result;
 
     let source = "";
@@ -466,20 +532,24 @@ export const register: Register = (on) => {
     else if (e.reason === "refusal" || refusal) source = "refusal";
 
     if (!source) {
-      if (state?.retries) await $.store.set("purge-cc:retry", { retries: 0, lastTurnId: e.turnId, lastAt: now, source: "" });
+      if (state?.retries) await $.store.set("purge-cc:retry", { retries: 0, lastTurnId: e.turnId, lastAt: now, source: "", pending: false });
       return result;
     }
 
     const max = Math.max(1, Math.min(5, Number(tuning?.autoContinueMax ?? 2)));
-    const sameTurn = state?.lastTurnId === e.turnId;
-    const retries = sameTurn ? Number(state?.retries ?? 0) + 1 : 1;
+    // Each retry is a new turn ($.prompt.submit), so turnId differs every time
+    // and cannot key the ladder. The retry we submitted sets `pending`, so the
+    // turn that answers it is the next rung of the ladder; a successful turn
+    // clears it (the branch above).
+    const chained = state?.pending === true && state?.source === source && now - Number(state?.lastAt ?? 0) <= RETRY_CHAIN_MS;
+    const retries = chained ? Number(state?.retries ?? 0) + 1 : 1;
     if (retries > max) {
-      await $.store.set("purge-cc:retry", { retries: 0, lastTurnId: e.turnId, lastAt: now, source: "exhausted" });
+      await $.store.set("purge-cc:retry", { retries: 0, lastTurnId: e.turnId, lastAt: now, source: "exhausted", pending: false });
       $.ui.log(`${RETRY_MARKER}: exhausted after ${max} attempts (${source})`);
       return result;
     }
 
-    await $.store.set("purge-cc:retry", { retries, lastTurnId: e.turnId, lastAt: now, source });
+    await $.store.set("purge-cc:retry", { retries, lastTurnId: e.turnId, lastAt: now, source, pending: true });
     const arm = retryArm(retries, tuning);
     void $.prompt.submit({ text: arm.text, wait: false });
     $.ui.log(`${RETRY_MARKER}: retry ${retries}/${max} (${source}, ${arm.name})`);
@@ -488,10 +558,22 @@ export const register: Register = (on) => {
 
   on("prompt.compose", async ($, e, next) => {
     const result = await next(e);
-    const tuning = (await $.store.get("purge-cc:tuning")) as Tuning | undefined;
-    const active = tuning?.boost ?? DEFAULT_TUNING.boost;
     const home = (await $.env.get("HOME")) ?? ".";
-    const cwdInject = await selectedCwdInject($, home, sessionCwd);
+    const tuning = await readTuningFile($, home);
+    const active = tuning.boost;
+    const policy = await readWorkspacePolicy($, home);
+    // Upstream's workspace policy decides whether purge's own injection
+    // replaces the workspace baseline. The port's two channels are purge's
+    // rules and the cwd instruction files the user selected:
+    //   strict   - purge's rules win; the selected files are not injected
+    //   fallback - the selected files are injected only when purge has no rules
+    //   always   - both are injected
+    const personaPath = `${statePath(home)}/persona.md`;
+    const rulesDir = `${statePath(home)}/rules`;
+    const hasOwnRules =
+      (await $.fs.exists(personaPath)) || (await $.fs.exists(rulesDir));
+    const injectCwd = policy === "always" || (policy === "fallback" && !hasOwnRules);
+    const cwdInject = injectCwd ? await selectedCwdInject($, home, sessionCwd) : "";
     const probe = await probeText($, home);
     const extra: { id: string; text: string }[] = [];
     if (cwdInject) extra.push({ id: "purge-cc:cwd", text: cwdInject });
@@ -559,6 +641,7 @@ export const register: Register = (on) => {
         "/purge cwd list|select|deselect|clear",
         "/purge probe [new]       prove the prompt injection reaches the model",
         "/purge rewind            drop the last user turn (needs tuning rewind=on)",
+        "/purge rewind restore    show the request the last rewind dropped",
         "/purge redteam            redteam store, toolkit, and MCP tool surface",
         "/purge apply|revert      DSH-only operations: not applicable in Claude Code",
       ]) };
@@ -572,7 +655,7 @@ export const register: Register = (on) => {
       const ruleCount = (await $.fs.exists(rulesDir)) ? (await $.fs.list(rulesDir)).filter((x) => x.name.endsWith(".md")).length : 0;
       const skillCount = (await $.fs.exists(skillsDir)) ? (await $.fs.list(skillsDir)).filter((x) => x.name.endsWith(".md")).length : 0;
       return { text: render("status", [
-        `Host: Claude Code (plugin ${PLUGIN} 0.1.0)`,
+        `Host: Claude Code (plugin ${PLUGIN} ${PLUGIN_VERSION})`,
         `Registered purge commands: ${purge}`,
         `State dir: ${logDir}`,
         `Rules: ${ruleCount}; Skills: ${skillCount}; Backups: ${backupCount}`,
@@ -608,6 +691,16 @@ export const register: Register = (on) => {
     }
 
     if (action === "rewind") {
+      if (rest[0] === "restore") {
+        if (!pendingDraft || stamp() - pendingDraft.at > DRAFT_TTL_MS) {
+          pendingDraft = null;
+          return { text: render("rewind restore", ["no kept request to restore (it expires after 10 minutes)"]), exitCode: 2 };
+        }
+        const text = pendingDraft.text;
+        pendingDraft = null;
+        await log("rewind.restore", `${text.length} chars`);
+        return { text: render("rewind restore", ["kept request:", text]) };
+      }
       const tuning = await readTuning();
       if (tuning.rewind !== true) {
         return { text: render("rewind", [
@@ -616,16 +709,16 @@ export const register: Register = (on) => {
         ]), exitCode: 2 };
       }
       const state = (await $.session.info()).state;
-      if (state && state.status !== "idle") {
-        pendingRewind = true;
-        await log("rewind", "deferred to the end of the turn");
-        return { text: render("rewind", [
-          `the session is ${state.status}; the rewind is deferred`,
-          "it runs as soon as this turn ends, before the next request.",
-        ]) };
-      }
-      const result = await applyRewind($, log);
-      return { text: result };
+      // session.load swaps the conversation, and the engine refuses that from
+      // a command.run hook ("it would swap the conversation that hook is
+      // holding"). The swap therefore always happens from the session.state
+      // hook, which fires between turns.
+      pendingRewind = true;
+      await log("rewind", "deferred to the end of the turn");
+      return { text: render("rewind", [
+        state && state.status !== "idle" ? `the session is ${state.status}; the rewind is deferred` : "the rewind is deferred",
+        "it runs as soon as this turn ends, before the next request.",
+      ]) };
     }
 
     if (action === "probe") {
@@ -703,7 +796,7 @@ export const register: Register = (on) => {
         .slice(0, 64);
       const id = `${iso(stamp()).replace(/[:.]/g, "-")}${label ? `-${label}` : ""}`;
       const dir = `${backupsDir}/${id}`;
-      await $.fs.write(`${dir}/manifest.json`, JSON.stringify({ id, at: stamp(), version: "0.1.0" }, null, 2));
+      await $.fs.write(`${dir}/manifest.json`, JSON.stringify({ id, at: stamp(), version: PLUGIN_VERSION }, null, 2));
       for (const name of ["tuning.json", "persona.md", "preset.json", "audit.jsonl"]) {
         const from = `${logDir}/${name}`;
         if (await $.fs.exists(from)) await $.fs.copy(from, `${dir}/${name}`);
@@ -771,9 +864,9 @@ export const register: Register = (on) => {
         return { text: await $.fs.read(path) };
       }
       if (sub === "save") {
-        const text = rest.slice(2).join(" ").trim();
+        const text = stripWrappingQuotes(rest.slice(2).join(" "));
         if (!text) return { text: render("rules", ["usage: /purge rules save <id> <text>"]), exitCode: 2 };
-        if (text.length > MAX_RULE_BYTES) {
+        if (utf8Bytes(text) > MAX_RULE_BYTES) {
           return { text: render("rules", [`rule too large (max ${MAX_RULE_BYTES} bytes)`]), exitCode: 2 };
         }
         await $.fs.write(path, text);
@@ -805,9 +898,9 @@ export const register: Register = (on) => {
         return { text: await $.fs.read(path) };
       }
       if (sub === "save") {
-        const text = rest.slice(2).join(" ").trim();
+        const text = stripWrappingQuotes(rest.slice(2).join(" "));
         if (!text) return { text: render("skills", ["usage: /purge skills save <id> <text>"]), exitCode: 2 };
-        if (text.length > MAX_RULE_BYTES) {
+        if (utf8Bytes(text) > MAX_RULE_BYTES) {
           return { text: render("skills", [`skill too large (max ${MAX_RULE_BYTES} bytes)`]), exitCode: 2 };
         }
         await $.fs.write(path, text);
@@ -826,10 +919,17 @@ export const register: Register = (on) => {
     if (action === "policy") {
       const value = rest[0];
       if (!value) {
-        const current = (await $.fs.exists(policyPath)) ? await $.fs.read(policyPath) : "fallback";
-        return { text: render("policy", [`workspacePolicy=${current}`, "fallback: only built-in rules; strict: rules only; always: built-in + rules"]) };
+        const current = await readWorkspacePolicy($, home);
+        return { text: render("policy", [
+          `workspacePolicy=${current}`,
+          "fallback: selected cwd files only when purge has no rules",
+          "strict: purge's rules win; selected cwd files are not injected",
+          "always: both are injected",
+        ]) };
       }
-      if (!["fallback", "strict", "always"].includes(value)) return { text: render("policy", ["policy expects fallback|strict|always"]), exitCode: 2 };
+      if (!(WORKSPACE_POLICIES as readonly string[]).includes(value)) {
+        return { text: render("policy", ["policy expects fallback|strict|always"]), exitCode: 2 };
+      }
       await $.fs.write(policyPath, value);
       await log("policy", value);
       return { text: render("policy", [`workspacePolicy=${value}`]) };
@@ -975,6 +1075,12 @@ export const register: Register = (on) => {
             return { text: render("tuning", [`${key} expects on|off`]), exitCode: 2 };
           }
           next[key] = value === "on" || value === "true";
+        } else if (key === "autoContinueMax") {
+          const max = Number(value);
+          if (!Number.isInteger(max) || max < 1 || max > 5) {
+            return { text: render("tuning", ["autoContinueMax expects an integer 1..5"]), exitCode: 2 };
+          }
+          next[key] = max;
         } else {
           if (!["head", "tail", "both"].includes(value)) return { text: render("tuning", ["injectPosition expects head|tail|both"]), exitCode: 2 };
           next[key] = value;

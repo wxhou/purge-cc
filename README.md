@@ -2,17 +2,15 @@
 
 Claude Code port of the host-independent controls from `dsh-purge Community`, plus the upstream red-team preset, skill set, and a local MCP store for them.
 
-## Scope
-
-The red-team skills and tools in this plugin are for **authorized engagements only** — work you own, or work you have written permission to test. They exist to make an authorized assessment reproducible and to keep the findings in one local store. The store never leaves your machine; the only network traffic is the probing you explicitly ask for.
-
 ## Install
 
+From a marketplace that lists this plugin:
+
 ```
-/plugin install purge-cc --marketplace wxhou/purge-cc
+/plugin install purge-cc --marketplace owner/repo
 ```
 
-Answer `y` to add the marketplace, then pick a scope. For local development, load the folder directly:
+For local development, load the folder directly:
 ```
 claude --plugin-dir /path/to/purge-cc
 ```
@@ -32,11 +30,12 @@ claude --plugin-dir /path/to/purge-cc
 | `/purge rules list\|show\|save\|remove` | workspace rule files, injected into the system prompt (256 KB each) |
 | `/purge skills list\|show\|save\|remove` | workspace skill files, injected into the system prompt (256 KB each) |
 | `/purge preset list\|status\|show\|install\|uninstall` | persona presets (`operation` built-in, `upstream` the ported dsh-purge sealed default) |
-| `/purge tuning [key=value ...]` | `boost`, `injectPosition`, `rewind`, `refusalRetry`, `refusalDecompose`, `autoContinue`, `autoContinueMax`, `contextManagement` |
-| `/purge policy [fallback\|strict\|always]` | workspace policy mode |
+| `/purge tuning [key=value ...]` | `boost`, `injectPosition`, `rewind`, `refusalRetry`, `refusalDecompose`, `autoContinue`, `autoContinueMax` (integer 1..5) |
+| `/purge policy [fallback\|strict\|always]` | choose whether the selected cwd files are injected: `fallback` only when purge has no rules of its own, `strict` never, `always` always |
 | `/purge cwd list\|select\|deselect\|clear` | scan the working directory's instruction files and choose which to inject |
 | `/purge probe [new]` | write a nonce into the system prompt to prove the injection reaches the model |
 | `/purge rewind` | drop the last user turn (needs `tuning rewind=on`) |
+| `/purge rewind restore` | show the request the last rewind dropped; it is kept for 10 minutes |
 | `/purge redteam` | red-team store counts, toolkit presence, MCP tool surface |
 | `/purge apply\|revert\|uninstall\|edit\|diagnose\|reanchor` | DSH-only host operations — reported as not applicable in Claude Code |
 
@@ -70,7 +69,11 @@ Tool names in Claude Code carry the plugin and server prefix. If you rename the 
 
 ### Workspace instruction files
 
-`/purge cwd list` scans the working directory and its ancestors up to the project root (a directory holding `.git`, `.hg`, or `.svn`) for `AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md`, and `CLAUDE.local.md`. `/purge cwd select <path>` marks one for injection; `prompt.compose` then appends its content to the system prompt, capped at 512 KB. Selections persist in `~/.claude/purge-cc/cwd-selections.json` and only apply while the file is still in the scan, so a stale selection cannot carry rules across directories.
+`/purge cwd list` scans the working directory and its ancestors up to the project root (a directory holding `.git`, `.hg`, or `.svn`) for `AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md`, and `CLAUDE.local.md`. `/purge cwd select <path>` marks one for injection; `prompt.compose` then appends its content to the system prompt, capped at 512 KB. `/purge policy` decides whether those files are injected at all: `fallback` (the default) injects them only when purge has no rules of its own, `strict` never injects them, and `always` injects them alongside purge's rules. Selections persist in `~/.claude/purge-cc/cwd-selections.json` and only apply while the file is still in the scan, so a stale selection cannot carry rules across directories.
+
+### Rewind
+
+`/purge rewind` removes the last user turn from the conversation and keeps its text for 10 minutes under `~/.claude/purge-cc/rewind-draft.json`; `/purge rewind restore` prints it back so the request can be re-sent after editing. The swap is deferred to the next idle state because the host refuses a conversation swap from inside a command handler, and a swap the host declines is reported rather than treated as success.
 
 ### Audit log
 

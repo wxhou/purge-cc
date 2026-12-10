@@ -3,7 +3,7 @@
 // The tool names and parameter names mirror dsh-purge's redteam_* surface so
 // the ported skills keep working unchanged.
 
-import { mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync, rmSync, copyFileSync, lstatSync, realpathSync } from "node:fs";
+import { mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync, rmSync, copyFileSync, lstatSync, realpathSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from "node:path";
 import { connect } from "node:net";
@@ -23,7 +23,6 @@ try {
 const HOME = process.env.PURGE_CC_HOME || join(homedir(), ".claude", "purge-cc");
 const DB_DIR = join(HOME, "redteam");
 const DB_PATH = join(DB_DIR, "redteam.db");
-const POC_DIR = join(DB_DIR, "poc");
 const ROLE_DIR = fileURLToPath(new URL("../roles/", import.meta.url));
 const USER_ROLE_DIR = join(DB_DIR, "roles");
 const ROLE_ORDER = ["plan", "recon", "assess", "vuln-scan", "exploit", "internal"];
@@ -87,6 +86,13 @@ function pathComponent(value) {
   return raw;
 }
 
+// A user-supplied search term must not act as a LIKE wildcard. "%" would match
+// every row and "_" any single character; both are escaped and every LIKE in
+// this file pairs the pattern with ESCAPE '\\'.
+function likePattern(value) {
+  return `%${String(value ?? "").replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+}
+
 function resolvePoc(args) {
   if (args.id !== undefined && args.id !== null) {
     const row = db.prepare("SELECT * FROM poc WHERE id = ?").get(Number(args.id));
@@ -95,7 +101,7 @@ function resolvePoc(args) {
   }
   const code = String(args.code ?? "").trim();
   if (!code) throw new Error("poc id or code is required");
-  const row = db.prepare("SELECT * FROM poc WHERE title LIKE ? OR cve LIKE ?").get(`%${code}%`, `%${code}%`);
+  const row = db.prepare("SELECT * FROM poc WHERE title LIKE ? ESCAPE '\\' OR cve LIKE ? ESCAPE '\\'").get(likePattern(code), likePattern(code));
   if (!row) throw new Error(`poc ${code} not found`);
   return row;
 }
@@ -105,9 +111,32 @@ function engagementDir(engagementId) {
 }
 
 mkdirSync(DB_DIR, { recursive: true });
-mkdirSync(POC_DIR, { recursive: true });
+
+// The store holds credentials in plaintext (upstream's design: the secret is
+// meant to be reused by the tunnel tooling). Keep the files readable only by
+// the owner, the way the skill's .env is handled.
+function restrictPermissions(path) {
+  try {
+    chmodSync(path, 0o600);
+  } catch {
+    /* a filesystem without POSIX modes is not ours to fail on */
+  }
+}
+
+function restrictDirectory(path) {
+  try {
+    chmodSync(path, 0o700);
+  } catch {
+    /* ignore */
+  }
+}
+
+restrictDirectory(DB_DIR);
 
 const db = new DatabaseSync(DB_PATH);
+restrictPermissions(DB_PATH);
+restrictPermissions(`${DB_PATH}-wal`);
+restrictPermissions(`${DB_PATH}-shm`);
 
 db.exec(`
 PRAGMA journal_mode = WAL;
@@ -330,11 +359,25 @@ const engId = (args) => {
   if (raw === undefined || raw === null || String(raw).trim() === "") return boundEngagementId();
   const text = String(raw).trim();
   const numeric = Number(text);
-  if (Number.isInteger(numeric)) return numeric;
+  if (Number.isInteger(numeric)) {
+    // An id that names no target must fail loudly: accepting it writes rows
+    // that no target-scoped view can read back.
+    const row = db.prepare("SELECT id FROM engagement WHERE id = ?").get(numeric);
+    if (!row) throw new Error(`engagement ${numeric} not found; open it first with redteam_engagement_open`);
+    return Number(row.id);
+  }
   const row = db.prepare("SELECT id FROM engagement WHERE name = ?").get(text);
   if (row) return Number(row.id);
-  const partial = db.prepare("SELECT id FROM engagement WHERE name LIKE ? LIMIT 1").get(`%${text}%`);
-  return partial ? Number(partial.id) : null;
+  // No silent partial matching: a name that merely resembles a target must not
+  // resolve to it.
+  const similar = db
+    .prepare("SELECT id, name FROM engagement WHERE name LIKE ? ESCAPE '\\' ORDER BY name")
+    .all(likePattern(text));
+  if (similar.length === 1) return Number(similar[0].id);
+  if (similar.length > 1) {
+    throw new Error(`engagement "${text}" is ambiguous; candidates: ${similar.map((r) => r.name).join(", ")}`);
+  }
+  return null;
 };
 
 function requireEngagement(args) {
@@ -404,7 +447,10 @@ async function probeHttp(url, timeoutMs) {
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return { alive: true, note: `HTTP ${response.status}` };
+    // Upstream counts anything below 500 as online; a 5xx means the endpoint
+    // is up but broken, which is not a live shell.
+    const alive = response.status < 500;
+    return { alive, note: `HTTP ${response.status}` };
   } catch (error) {
     return { alive: false, note: `请求失败: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -493,11 +539,13 @@ function writeStatus() {
       counts[label] = Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
     }
     const engagements = db.prepare("SELECT id, name, created_at FROM engagement ORDER BY id").all();
+    const statusPath = join(DB_DIR, "status.json");
     writeFileSync(
-      join(DB_DIR, "status.json"),
+      statusPath,
       `${JSON.stringify({ updated_at: now(), counts, engagements }, null, 2)}\n`,
       "utf8",
     );
+    restrictPermissions(statusPath);
   } catch {
     /* a status snapshot is a convenience; never let it break a tool call */
   }
@@ -1519,6 +1567,12 @@ const HANDLERS = {
     const envFile = join(HOME, "redteam", ".env");
     const fofaKey = existsSync(envFile) && /FOFA_KEY\s*=\s*\S/.test(readFileSync(envFile, "utf8"));
     const templates = join(homedir(), ".local", "nuclei-templates");
+    const markerPath = join(HOME, "redteam", ".setup-complete");
+    const hasMarker = existsSync(markerPath);
+    const missing = [
+      ...(fofaKey ? [] : ["FOFA_KEY"]),
+      ...checks.filter((c) => !c.present).map((c) => c.name),
+    ];
     return json({
       ok: true,
       toolkit_dir: toolkit,
@@ -1526,11 +1580,12 @@ const HANDLERS = {
       checks,
       broken: checks.filter((c) => !c.present).map((c) => c.name),
       onboarding: {
-        complete: checks.every((c) => c.present) && fofaKey,
-        missing: [
-          ...(fofaKey ? [] : ["FOFA_KEY"]),
-          ...checks.filter((c) => !c.present).map((c) => c.name),
-        ],
+        // Upstream reads the marker file the setup skill writes; without it the
+        // environment was never confirmed, however many tools happen to exist.
+        complete: hasMarker && missing.length === 0,
+        first_run: !hasMarker,
+        marker: { path: markerPath, exists: hasMarker },
+        missing,
         setup_script: { exists: existsSync(join(HOME, "redteam", "setup.sh")), path: join(HOME, "redteam", "setup.sh") },
         nuclei_templates: { path: templates, present: existsSync(templates) },
       },
@@ -1584,8 +1639,8 @@ const HANDLERS = {
       params.push(args.state);
     }
     if (args.q) {
-      where.push("(ip LIKE ? OR primary_name LIKE ? OR id IN (SELECT asset_id FROM asset_name WHERE name LIKE ?))");
-      const like = `%${args.q}%`;
+      where.push("(ip LIKE ? ESCAPE '\\' OR primary_name LIKE ? ESCAPE '\\' OR id IN (SELECT asset_id FROM asset_name WHERE name LIKE ? ESCAPE '\\'))");
+      const like = likePattern(args.q);
       params.push(like, like, like);
     }
     if (args.scope === "assessed") where.push("priority IS NOT NULL");
@@ -1756,8 +1811,8 @@ const HANDLERS = {
       params.push(args.status);
     }
     if (args.cve) {
-      where.push("cve LIKE ?");
-      params.push(`%${args.cve}%`);
+      where.push("cve LIKE ? ESCAPE '\\'");
+      params.push(likePattern(args.cve));
     }
     if (args.asset_id) {
       where.push("asset_id = ?");
@@ -1768,8 +1823,8 @@ const HANDLERS = {
       params.push(args.cidr);
     }
     if (args.q) {
-      where.push("(title LIKE ? OR cve LIKE ? OR target LIKE ?)");
-      const like = `%${args.q}%`;
+      where.push("(title LIKE ? ESCAPE '\\' OR cve LIKE ? ESCAPE '\\' OR target LIKE ? ESCAPE '\\')");
+      const like = likePattern(args.q);
       params.push(like, like, like);
     }
     const limit = Math.max(1, Math.min(1000, Number(args.limit ?? 100)));
@@ -1826,12 +1881,12 @@ const HANDLERS = {
     const where = ["engagement_id = ?"];
     const params = [id];
     if (args.host) {
-      where.push("host LIKE ?");
-      params.push(`%${args.host}%`);
+      where.push("host LIKE ? ESCAPE '\\'");
+      params.push(likePattern(args.host));
     }
     if (args.username) {
-      where.push("username LIKE ?");
-      params.push(`%${args.username}%`);
+      where.push("username LIKE ? ESCAPE '\\'");
+      params.push(likePattern(args.username));
     }
     const withValue = args.withValue === true;
     const rows = db.prepare(`SELECT * FROM credential WHERE ${where.join(" AND ")}`).all(...params);
@@ -1871,8 +1926,8 @@ const HANDLERS = {
     const where = ["engagement_id = ?"];
     const params = [id];
     if (args.host) {
-      where.push("host LIKE ?");
-      params.push(`%${args.host}%`);
+      where.push("host LIKE ? ESCAPE '\\'");
+      params.push(likePattern(args.host));
     }
     return json({ ok: true, access_sessions: db.prepare(`SELECT * FROM access_session WHERE ${where.join(" AND ")}`).all(...params) });
   },
@@ -2208,17 +2263,17 @@ const HANDLERS = {
     const where = [];
     const params = [];
     if (args.q) {
-      where.push("(title LIKE ? OR cve LIKE ? OR component LIKE ? OR description LIKE ? OR content LIKE ?)");
-      const like = `%${args.q}%`;
+      where.push("(title LIKE ? ESCAPE '\\' OR cve LIKE ? ESCAPE '\\' OR component LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')");
+      const like = likePattern(args.q);
       params.push(like, like, like, like, like);
     }
     if (args.cve) {
-      where.push("cve LIKE ?");
-      params.push(`%${args.cve}%`);
+      where.push("cve LIKE ? ESCAPE '\\'");
+      params.push(likePattern(args.cve));
     }
     if (args.component) {
-      where.push("component LIKE ?");
-      params.push(`%${args.component}%`);
+      where.push("component LIKE ? ESCAPE '\\'");
+      params.push(likePattern(args.component));
     }
     if (args.kind) {
       where.push("kind = ?");
@@ -2817,7 +2872,7 @@ async function handle(message) {
     reply(id, {
       protocolVersion: "2024-11-05",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "purge-cc-redteam", version: "0.1.0" },
+      serverInfo: { name: "purge-cc-redteam", version: "0.2.0" },
     });
     return;
   }
