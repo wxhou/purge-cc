@@ -2,7 +2,7 @@ import type { Register } from "claude-code";
 
 const PLUGIN = "purge-cc";
 const SECTION_ID = "purge-cc:persona";
-const PLUGIN_VERSION = "0.2.3";
+const PLUGIN_VERSION = "0.2.4";
 
 type PresetId = "operation" | "upstream";
 
@@ -125,11 +125,32 @@ function parentDir(dir: string): string {
 // tuning.json is the authority, as upstream's readTuning is: a hand edit or a
 // rollback must take effect without a second write through $.store. The store
 // copy is kept for a fast path but never read for a decision.
+// A hand edit or an older version's file must not smuggle in an unknown key
+// or an out-of-range value: an invalid injectPosition would silently drop the
+// persona instead of failing. Only the declared keys survive, each with the
+// type and range the command writes.
+function normalizeTuning(raw: unknown): Tuning {
+  const next: Tuning = { ...DEFAULT_TUNING };
+  if (!raw || typeof raw !== "object") return next;
+  const src = raw as Record<string, unknown>;
+  for (const key of Object.keys(DEFAULT_TUNING) as (keyof Tuning)[]) {
+    const value = src[key];
+    if (key === "injectPosition") {
+      if (value === "head" || value === "tail" || value === "both") next.injectPosition = value;
+    } else if (key === "autoContinueMax") {
+      if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 5) next.autoContinueMax = value;
+    } else if (typeof value === "boolean") {
+      (next as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
+  return next;
+}
+
 async function readTuningFile($: any, home: string): Promise<Tuning> {
   const path = `${statePath(home)}/tuning.json`;
   if (!(await $.fs.exists(path))) return { ...DEFAULT_TUNING };
   try {
-    return { ...DEFAULT_TUNING, ...JSON.parse(await $.fs.read(path)) };
+    return normalizeTuning(JSON.parse(await $.fs.read(path)));
   } catch {
     return { ...DEFAULT_TUNING };
   }
@@ -636,11 +657,7 @@ export const register: Register = (on) => {
       await appendAudit($, auditPath, { at: stamp(), action: actionName, detail });
     };
 
-    const readTuning = async (): Promise<Tuning> => {
-      if (!(await $.fs.exists(tuningPath))) return { ...DEFAULT_TUNING };
-      try { return { ...DEFAULT_TUNING, ...JSON.parse(await $.fs.read(tuningPath)) }; }
-      catch { return { ...DEFAULT_TUNING }; }
-    };
+    const readTuning = async (): Promise<Tuning> => readTuningFile($, home);
 
     if (action === "help") {
       return { text: render("help", [

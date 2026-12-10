@@ -584,3 +584,35 @@ test("fallback injects cwd files once the rules dir is empty", async ($, on) => 
   })
   expect(composed.sections.some((s) => s.id === "purge-cc:cwd")).toBe(true)
 })
+
+test("tuning reads only known keys with valid values", async ($, on) => {
+  on("command.register", () => ({ value: { command: "purge" } }))
+  on("session.start", (_, e) => ({ cwd: e.cwd }))
+  on("env.get", () => ({ value: home }))
+  on("fs.exists", (_, e) => ({ value: String(e.path).endsWith("tuning.json") }))
+  on("fs.read", (_, e) => ({
+    value: String(e.path).endsWith("tuning.json")
+      ? JSON.stringify({
+          boost: false,
+          injectPosition: "middle",
+          autoContinueMax: 99,
+          contextManagement: true,
+        })
+      : "",
+  }))
+  on("fs.write", () => ({ value: undefined }))
+  on("store.set", () => ({ value: undefined }))
+  on("store.get", () => ({ value: undefined }))
+
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
+
+  const shown = await $.command.run(run("tuning"))
+  expect(shown.text).not.toContain("contextManagement")
+  expect(shown.text).toContain("injectPosition=head")
+  expect(shown.text).toContain("autoContinueMax=2")
+  // valid keys still come from the file
+  expect(shown.text).toContain("boost=false")
+
+  const rejected = await $.command.run(run("tuning contextManagement=on"))
+  expect(rejected.text).toContain("unknown key")
+})
