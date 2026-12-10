@@ -1,6 +1,6 @@
 {
   "name": "purge-cc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Claude Code port of dsh-purge Community: persona presets, workspace rules, auto-retry, injection probe, rewind, and a local SQLite red-team store over MCP.",
   "author": {
     "name": "wxhou",

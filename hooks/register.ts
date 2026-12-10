@@ -695,7 +695,13 @@ export const register: Register = (on) => {
         await log("backup.prune", removed.join(","));
         return { text: render("backup prune", [`removed: ${removed.length}`, `freed: ${formatBytes(freed)}`, ...removed.map((id) => `  ${id}`)]) };
       }
-      const id = `${iso(stamp()).replace(/[:.]/g, "-")}${rest.length ? `-${rest.join("-")}` : ""}`;
+      const label = rest
+        .join("-")
+        .replace(/[^A-Za-z0-9._-]/g, "-")
+        .replace(/\.{2,}/g, "-")
+        .replace(/^[-.]+|[-.]+$/g, "")
+        .slice(0, 64);
+      const id = `${iso(stamp()).replace(/[:.]/g, "-")}${label ? `-${label}` : ""}`;
       const dir = `${backupsDir}/${id}`;
       await $.fs.write(`${dir}/manifest.json`, JSON.stringify({ id, at: stamp(), version: "0.1.0" }, null, 2));
       for (const name of ["tuning.json", "persona.md", "preset.json", "audit.jsonl"]) {
@@ -725,7 +731,9 @@ export const register: Register = (on) => {
 
     if (action === "rollback") {
       const id = rest[0];
-      if (!id) return { text: render("rollback", ["usage: /purge rollback <id>"]), exitCode: 2 };
+      if (!id || !/^[A-Za-z0-9._-]{1,128}$/.test(id) || id === "." || id === "..") {
+        return { text: render("rollback", ["usage: /purge rollback <id>"]), exitCode: 2 };
+      }
       const dir = `${backupsDir}/${id}`;
       if (!(await $.fs.exists(dir))) return { text: render("rollback", [`missing backup ${id}`]), exitCode: 2 };
       for (const name of ["tuning.json", "persona.md", "preset.json", "audit.jsonl"]) {

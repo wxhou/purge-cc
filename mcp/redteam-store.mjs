@@ -87,6 +87,19 @@ function pathComponent(value) {
   return raw;
 }
 
+function resolvePoc(args) {
+  if (args.id !== undefined && args.id !== null) {
+    const row = db.prepare("SELECT * FROM poc WHERE id = ?").get(Number(args.id));
+    if (!row) throw new Error(`poc ${args.id} not found`);
+    return row;
+  }
+  const code = String(args.code ?? "").trim();
+  if (!code) throw new Error("poc id or code is required");
+  const row = db.prepare("SELECT * FROM poc WHERE title LIKE ? OR cve LIKE ?").get(`%${code}%`, `%${code}%`);
+  if (!row) throw new Error(`poc ${code} not found`);
+  return row;
+}
+
 function engagementDir(engagementId) {
   return join(DB_DIR, "engagements", String(engagementId));
 }
@@ -2239,14 +2252,7 @@ const HANDLERS = {
   },
 
   redteam_poc_get(args) {
-    if (args.id) {
-      const row = db.prepare("SELECT * FROM poc WHERE id = ?").get(Number(args.id));
-      if (!row) throw new Error(`poc ${args.id} not found`);
-      return json({ ok: true, poc: row });
-    }
-    const rows = db.prepare("SELECT * FROM poc WHERE title LIKE ? OR cve LIKE ?").all(`%${args.code}%`, `%${args.code}%`);
-    if (!rows.length) throw new Error(`poc ${args.code} not found`);
-    return json({ ok: true, poc: rows[0] });
+    return json({ ok: true, poc: resolvePoc(args) });
   },
 
   redteam_poc_add(args) {
@@ -2755,10 +2761,7 @@ const HANDLERS = {
   },
 
   redteam_poc_update(args) {
-    const current = args.id
-      ? db.prepare("SELECT * FROM poc WHERE id = ?").get(Number(args.id))
-      : db.prepare("SELECT * FROM poc WHERE title LIKE ? OR cve LIKE ?").get(`%${args.code}%`, `%${args.code}%`);
-    if (!current) throw new Error(`poc ${args.id ?? args.code} not found`);
+    const current = resolvePoc(args);
     db.prepare(
       "UPDATE poc SET content = ?, verified = ?, verified_note = ?, updated_at = ? WHERE id = ?",
     ).run(
@@ -2772,10 +2775,7 @@ const HANDLERS = {
   },
 
   redteam_poc_use(args) {
-    const current = args.id
-      ? db.prepare("SELECT * FROM poc WHERE id = ?").get(Number(args.id))
-      : db.prepare("SELECT * FROM poc WHERE title LIKE ? OR cve LIKE ?").get(`%${args.code}%`, `%${args.code}%`);
-    if (!current) throw new Error(`poc ${args.id ?? args.code} not found`);
+    const current = resolvePoc(args);
     db.prepare(
       "INSERT INTO poc_use (poc_id, engagement_id, code, used_on, used_at) VALUES (?, ?, ?, ?, ?)",
     ).run(current.id, args.engagement ? engId(args) : null, current.cve ?? current.title, args.used_on ?? null, now());
