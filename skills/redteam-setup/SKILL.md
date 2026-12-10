@@ -24,11 +24,18 @@ npm 版 `dsh-redteam-mode` **不随包分发工具安装脚本与 9 份攻击链
 WebShell / 反弹 Shell / 横向移动 / 未授权利用）。原因：npm 的发布期自动审查会把
 "包在安装后自动下载渗透二进制"判定为恶意行为特征，整包会被 Blocked。
 
-- **有** `~/.claude/purge-cc/redteam/setup.sh`（自行取过工具箱、或非 npm 安装）→ 按下面第一、二节走；
-- **没有**（`redteam_preflight` 返回里 `onboarding.setup_script.exists=false`）→ 先去项目
-  GitHub Release 下载 `dsh-redteam-mode-<版本>-toolkit.tar.gz`，解压后按其中 README
-  **由用户自己执行**，再到第三节手动配 `FOFA_KEY` 与 VPS；
-- **都不要**也行：只用本包自带的 14 个侦察/检测向技能（`fofa-recon` / `active-scan` /
+- **核心侦察工具（subfinder / httpx / naabu / nuclei / ffuf）**：macOS 上用 Homebrew 装最省事——
+  `brew install subfinder httpx naabu nuclei ffuf`，然后建好 preflight 期望的路径：
+  `mkdir -p ~/.claude/purge-cc/redteam/toolkit/{subfinder,httpx,naabu,nuclei,ffuf}`，
+  每个目录下把二进制软链进去（`ln -sf "$(brew --prefix)/bin/<工具>" ~/.claude/purge-cc/redteam/toolkit/<工具>/<工具>`）。
+  nuclei 模板用 `git clone --depth 1 https://github.com/projectdiscovery/nuclei-templates.git ~/.local/nuclei-templates`。
+  **注意**：`brew` 的 httpx 是 ProjectDiscovery 那个，别和 `/opt/anaconda3/bin/httpx`（Python 库 CLI）混了——
+  本插件用 toolkit 里的绝对路径，不会撞 PATH，但手工敲命令时要写全路径。
+- **完整工具箱**：上游 `dsh-redteam-mode-<版本>-toolkit.tar.gz` **只有 README、技能 md 和 `redteam-setup.sh`，不含二进制**。
+  它的 `setup.sh --yes` 才是下载二进制的脚本；没有这个脚本就只能自己装。不要误以为解开 tar.gz 工具就齐了。
+- **隧道/利用类工具**（suo5 / frp / chisel / fscan / gogo / ligolo）没有 brew 公式，要从各自官方 Release 自行取；
+  这类工具还要 VPS 才能发挥，不是装完就能用。
+- **都不装**也行：只用本包自带的侦察/检测向技能（`fofa-recon` / `active-scan` /
   `nuclei-scan` / `web-fingerprint` / `dir-bruteforce` 等）也能开工，只是拿不到需要落地的成果。
 
 > **红线**：本插件**不替用户下载或安装任何安全工具**。需要什么，说清获取位置，由用户自己取、自己执行。
