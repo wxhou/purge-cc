@@ -368,8 +368,8 @@ const engId = (args) => {
   }
   const row = db.prepare("SELECT id FROM engagement WHERE name = ?").get(text);
   if (row) return Number(row.id);
-  // No silent partial matching: a name that merely resembles a target must not
-  // resolve to it.
+  // A name shared by several targets is ambiguous and must not resolve to an
+  // arbitrary one; a unique substring match is allowed.
   const similar = db
     .prepare("SELECT id, name FROM engagement WHERE name LIKE ? ESCAPE '\\' ORDER BY name")
     .all(likePattern(text));
@@ -2831,9 +2831,12 @@ const HANDLERS = {
 
   redteam_poc_use(args) {
     const current = resolvePoc(args);
+    // An engagement the caller named must resolve; writing NULL for a name
+    // that matched nothing was an orphan row.
+    const engagementId = args.engagement ? requireEngagement(args) : null;
     db.prepare(
       "INSERT INTO poc_use (poc_id, engagement_id, code, used_on, used_at) VALUES (?, ?, ?, ?, ?)",
-    ).run(current.id, args.engagement ? engId(args) : null, current.cve ?? current.title, args.used_on ?? null, now());
+    ).run(current.id, engagementId, current.cve ?? current.title, args.used_on ?? null, now());
     return json({ ok: true, poc_id: current.id, used_on: args.used_on ?? null });
   },
 };
@@ -2851,8 +2854,8 @@ if (orphanHandlers.length) {
 }
 
 async function callTool(name, args) {
-  const handler = HANDLERS[name];
-  if (!handler) throw new Error(`unknown tool: ${name}`);
+  const handler = Object.hasOwn(HANDLERS, name) ? HANDLERS[name] : undefined;
+  if (typeof handler !== "function") throw new Error(`unknown tool: ${name}`);
   return await handler(args ?? {});
 }
 
@@ -2872,7 +2875,7 @@ async function handle(message) {
     reply(id, {
       protocolVersion: "2024-11-05",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "purge-cc-redteam", version: "0.2.2" },
+      serverInfo: { name: "purge-cc-redteam", version: "0.2.3" },
     });
     return;
   }

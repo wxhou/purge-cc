@@ -73,7 +73,7 @@ Tool names in Claude Code carry the plugin and server prefix. If you rename the 
 
 ### Rewind
 
-`/purge rewind` removes the last user turn from the conversation and keeps its text in plugin memory for 10 minutes; `/purge rewind restore` prints it back so the request can be re-sent after editing. The draft does not survive a plugin reload or a session restart. The swap is deferred to the next idle state because the host refuses a conversation swap from inside a command handler, and a swap the host declines is reported rather than treated as success.
+`/purge rewind` removes the last user turn from the conversation and keeps its text in plugin memory for 10 minutes; `/purge rewind restore` prints it back so the request can be re-sent after editing. The draft does not survive a plugin reload or a session restart. The swap is deferred to the next idle state because the host refuses a conversation swap from inside a command handler, and a swap the host declines is reported rather than treated as success. The armed swap is dropped if the session does not report idle within 30 seconds, so a missed idle cannot drop a later turn.
 
 ### Audit log
 

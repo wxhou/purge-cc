@@ -424,6 +424,16 @@ check("poc_update applies the patch", pocUpdate.text.includes("print('patched')"
 const pocUse = await call("redteam_poc_use", { id: 1, used_on: "10.0.0.5" });
 check("poc_use records the use", pocUse.text.includes('"ok": true'), pocUse.text);
 
+const pocUseGhost = await call("redteam_poc_use", { id: 1, engagement: "no-such-target" });
+check(
+  "poc_use refuses an engagement name that resolves to nothing",
+  pocUseGhost.isError && pocUseGhost.text.includes("no engagement bound"),
+  pocUseGhost.text,
+);
+
+const inherited = await call("toString", {});
+check("dispatch rejects an inherited property name", inherited.isError && inherited.text.includes("unknown tool"), inherited.text);
+
 child.stdin.end();
 await new Promise((resolve) => child.on("exit", resolve));
 

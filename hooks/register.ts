@@ -2,7 +2,7 @@ import type { Register } from "claude-code";
 
 const PLUGIN = "purge-cc";
 const SECTION_ID = "purge-cc:persona";
-const PLUGIN_VERSION = "0.2.2";
+const PLUGIN_VERSION = "0.2.3";
 
 type PresetId = "operation" | "upstream";
 
@@ -562,10 +562,16 @@ export const register: Register = (on) => {
 
     await $.store.set("purge-cc:retry", { retries, lastTurnId: e.turnId, lastAt: now, source, pending: true });
     const arm = retryArm(retries, tuning);
-    void $.prompt.submit({ text: arm.text, wait: false }).catch((error: unknown) => {
-      $.ui.log(`${RETRY_MARKER}: retry submit failed (${error instanceof Error ? error.message : String(error)})`);
-    });
-    $.ui.log(`${RETRY_MARKER}: retry ${retries}/${max} (${source}, ${arm.name})`);
+    // Non-blocking, and a submit that never entered the conversation rolls the
+    // ladder back: otherwise the next refusal would count as the next rung of
+    // a retry that never happened.
+    void (async () => $.prompt.submit({ text: arm.text, wait: false }))().then(
+      () => $.ui.log(`${RETRY_MARKER}: retry ${retries}/${max} (${source}, ${arm.name})`),
+      async (error: unknown) => {
+        await $.store.set("purge-cc:retry", { retries: retries - 1, lastTurnId: e.turnId, lastAt: now, source, pending: false });
+        $.ui.log(`${RETRY_MARKER}: retry submit failed (${error instanceof Error ? error.message : String(error)})`);
+      },
+    );
     return result;
   });
 
