@@ -306,6 +306,33 @@ test("the audit log rotates instead of growing without bound", async ($, on) => 
   expect(renamed).toContain(`${home}/.claude/purge-cc/audit.jsonl`)
 })
 
+test("backup labels and rollback ids cannot traverse outside the backup dir", async ($, on) => {
+  on("command.register", () => ({ value: { command: "purge" } }))
+  on("session.start", (_, e) => ({ cwd: e.cwd }))
+  on("env.get", () => ({ value: home }))
+  on("fs.exists", () => ({ value: false }))
+  on("fs.read", () => ({ value: "" }))
+  on("fs.list", () => ({ value: [] }))
+  on("fs.copy", () => ({ value: undefined }))
+  on("store.get", () => ({ value: undefined }))
+
+  const written: string[] = []
+  on("fs.write", (_, e) => {
+    written.push(e.path)
+    return { value: undefined }
+  })
+
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
+
+  const badBackup = await $.command.run(run("backup ../../escape"))
+  expect(badBackup.text).toContain("created")
+  const manifest = written.find((path) => path.endsWith("/manifest.json")) ?? ""
+  expect(manifest).not.toContain("..")
+
+  const badRollback = await $.command.run(run("rollback ../../escape"))
+  expect(badRollback.text).toContain("usage")
+})
+
 test("autoContinue submits a bounded retry on a thin refusal", async ($, on) => {
   on("command.register", () => ({ value: { command: "purge" } }))
   on("session.start", (_, e) => ({ cwd: e.cwd }))
