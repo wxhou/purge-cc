@@ -1,0 +1,23 @@
+purge-cc
+Copyright (c) 2026 wxhou
+
+This project is a port of `dsh-purge Community` by 小杨 / YuJunZhiXue
+(https://github.com/kingcharleslzy-ai/dsh-purge), which is MIT licensed.
+
+The following are derived from that project and remain under its MIT license
+(the original copyright notice is preserved in LICENSE):
+
+- `assets/upstream-default-prompt.md` — the upstream default persona prompt
+- `roles/*.md` — the upstream red-team role prompts
+- `skills/*/SKILL.md` — the upstream red-team skills
+- `mcp/redteam-store.mjs` — a reimplementation of the upstream `redteam_*` tool
+  surface against a local SQLite store, following `lib/redteam/schema.js`
+
+The Claude Code plugin host, the `/purge` command surface, the persona and rule
+injection, the probe, the rewind, and the auto-retry ladder are new work in
+this repository, ported from upstream's host-independent behaviour where
+Claude Code has an equivalent.
+
+Upstream is a DeepSeek Harness (DSH) plugin. Its host patches target DSH's
+Cordis/Electron internals and have no Claude Code equivalent; this port
+reports them as not applicable rather than faking them.

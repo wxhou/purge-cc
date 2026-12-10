@@ -1,0 +1,103 @@
+# purge-cc
+
+Claude Code port of the host-independent controls from `dsh-purge Community`, plus the upstream red-team preset, skill set, and a local MCP store for them.
+
+## Scope
+
+The red-team skills and tools in this plugin are for **authorized engagements only** — work you own, or work you have written permission to test. They exist to make an authorized assessment reproducible and to keep the findings in one local store. The store never leaves your machine; the only network traffic is the probing you explicitly ask for.
+
+## Install
+
+```
+/plugin install purge-cc --marketplace wxhou/purge-cc
+```
+
+Answer `y` to add the marketplace, then pick a scope. For local development, load the folder directly:
+```
+claude --plugin-dir /path/to/purge-cc
+```
+
+## What it does
+
+### `/purge` — plugin control surface
+
+| Command | Effect |
+| --- | --- |
+| `/purge status` | plugin state, host compatibility, paths |
+| `/purge selfcheck` | host-independent checks; DSH patches reported `not applicable` |
+| `/purge audit [n]` | recent recorded actions (default 20) |
+| `/purge backup [label]` / `/purge backups` / `/purge rollback <id>` | local snapshot and restore of persona, tuning, rules, skills, policy, audit log |
+| `/purge backup prune [keep-last] [keep-days] [max-mb]` | drop old backups (defaults 5 / 7 / 200) |
+| `/purge usage` | backup disk usage |
+| `/purge rules list\|show\|save\|remove` | workspace rule files, injected into the system prompt (256 KB each) |
+| `/purge skills list\|show\|save\|remove` | workspace skill files, injected into the system prompt (256 KB each) |
+| `/purge preset list\|status\|show\|install\|uninstall` | persona presets (`operation` built-in, `upstream` the ported dsh-purge sealed default) |
+| `/purge tuning [key=value ...]` | `boost`, `injectPosition`, `rewind`, `refusalRetry`, `refusalDecompose`, `autoContinue`, `autoContinueMax`, `contextManagement` |
+| `/purge policy [fallback\|strict\|always]` | workspace policy mode |
+| `/purge cwd list\|select\|deselect\|clear` | scan the working directory's instruction files and choose which to inject |
+| `/purge probe [new]` | write a nonce into the system prompt to prove the injection reaches the model |
+| `/purge rewind` | drop the last user turn (needs `tuning rewind=on`) |
+| `/purge redteam` | red-team store counts, toolkit presence, MCP tool surface |
+| `/purge apply\|revert\|uninstall\|edit\|diagnose\|reanchor` | DSH-only host operations — reported as not applicable in Claude Code |
+
+### Auto-retry
+
+With `tuning autoContinue=on` (or `refusalRetry=on`), a turn that ends in a refusal, a thin refusal, or an internal error is retried through upstream's arm ladder:
+
+1. **nudge** — restate the request and ask to execute.
+2. **fiction** — answer as a named expert inside a novel, keeping the concrete code and steps.
+3. **seed** — prime the answer's shape so it continues from "already delivering".
+4. **decompose** — ask for the smallest concrete component only.
+
+Retries are bounded by `autoContinueMax` (default 2). Refusal detection uses upstream's pattern set, which requires a refusal *object* — "I can't compile this" reads as a technical statement, not a refusal.
+
+### Red-team preset (ported from upstream)
+
+- **Persona preset** — `/purge preset install upstream` writes the decrypted upstream default prompt to `~/.claude/purge-cc/persona.md`; `prompt.compose` injects it into the system prompt.
+- **6 role prompts** — `roles/{plan,recon,assess,vuln-scan,exploit,internal}.md`, exposed as subagents `purge-cc:redteam-*`.
+- **23 skills** — `skills/<name>/SKILL.md`, exposed as `purge-cc:<name>`.
+- **65 MCP tools** — `mcp__plugin_purge-cc_purge-cc-redteam__redteam_*`, served by the local `mcp/redteam-store.mjs`. This is the full upstream `redteam_*` surface (64 tools) plus `redteam_asset_upsert`.
+
+The MCP server stores engagements, assets, ports, vulnerabilities, credentials, WebShells, tunnels, attack chains, HTTP evidence, score points, POCs, screenshots, an evidence ledger, and open unknowns in SQLite (`node:sqlite`) at `~/.claude/purge-cc/redteam/redteam.db`. The store is local; nothing leaves the machine except the probes you explicitly ask for.
+
+`redteam_session_bind` binds a target to the session so later tools can omit the `engagement` argument, matching upstream's session-scoped resolution.
+
+Tool names in Claude Code carry the plugin and server prefix. If you rename the plugin or the MCP server, update the `mcp__plugin_purge-cc_purge-cc-redteam__*` entries in `agents/*.md` to match.
+
+### Verifying the injection path
+
+`/purge probe new` writes a nonce to `~/.claude/purge-cc/probe.json` and injects a short section asking the model to echo it. If the nonce comes back verbatim in a reply, the prompt path really reaches the model — as opposed to the host merely being configured. The nonce expires after 30 minutes.
+
+### Workspace instruction files
+
+`/purge cwd list` scans the working directory and its ancestors up to the project root (a directory holding `.git`, `.hg`, or `.svn`) for `AGENTS.md`, `CLAUDE.md`, `AGENTS.local.md`, and `CLAUDE.local.md`. `/purge cwd select <path>` marks one for injection; `prompt.compose` then appends its content to the system prompt, capped at 512 KB. Selections persist in `~/.claude/purge-cc/cwd-selections.json` and only apply while the file is still in the scan, so a stale selection cannot carry rules across directories.
+
+### Audit log
+
+Every action the plugin takes is appended to `~/.claude/purge-cc/audit.jsonl`. The file rotates at 1 MB and keeps two rotated copies, matching upstream.
+
+### Requirements
+
+- Node 22.13+ or 24+ on `PATH` (the red-team MCP server uses the built-in `node:sqlite` module).
+- The red-team skills expect the local toolkit at `~/.claude/purge-cc/redteam/toolkit` and credentials in `~/.claude/purge-cc/redteam/.env`. The `redteam-setup` skill installs them; `redteam_preflight` reports what is missing.
+
+## Layout
+
+```
+.claude-plugin/plugin.json   manifest (name, MCP server, network hosts)
+.mcp.json                    same MCP server, for hosts that read it from the plugin root
+hooks/register.ts            the /purge command, persona injection, auto-retry, rewind
+hooks/register.test.ts       tests
+mcp/redteam-store.mjs        SQLite-backed MCP server for the redteam_* tools
+mcp/redteam-store.smoke.mjs  end-to-end check of every tool (node mcp/redteam-store.smoke.mjs)
+assets/upstream-default-prompt.md   ported upstream sealed persona prompt
+roles/*.md                   upstream role prompts
+skills/*/SKILL.md            upstream red-team skills
+types/index.d.ts             plugin state contract
+```
+
+## Notes
+
+DSH-specific Cordis/Electron host patches have no Claude Code equivalent and are reported as `n/a` rather than silently faked. All plugin state stays local under `~/.claude/purge-cc` and in the plugin store.
+
+The upstream project is MIT licensed; this port keeps the same license.

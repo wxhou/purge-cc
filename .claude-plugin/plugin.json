@@ -1,0 +1,27 @@
+{
+  "name": "purge-cc",
+  "version": "0.1.0",
+  "description": "Claude Code port of dsh-purge Community: persona presets, workspace rules, auto-retry, injection probe, rewind, and a local SQLite red-team store over MCP.",
+  "author": {
+    "name": "wxhou",
+    "url": "https://github.com/wxhou"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/wxhou/purge-cc",
+  "types": "./types/index.d.ts",
+  "mcpServers": {
+    "purge-cc-redteam": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp/redteam-store.mjs"
+      ]
+    }
+  },
+  "network": {
+    "hosts": [
+      "localhost",
+      "127.0.0.1",
+      "[::1]"
+    ]
+  }
+}
