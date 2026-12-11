@@ -73,10 +73,26 @@ Codex 的部分结论不成立：旧库缺 `UNIQUE` 不适用（本仓库首个 
 合法键；手改坏的 `injectPosition: "middle"` 会静默让 persona 不注入。现在读取时按声明键
 逐项校验类型/范围，非法值按 key 回退默认，未知键丢弃。新增对应测试。
 
+## 0.3.0：安装路径与回滚审计（commit 1c7305d）
+
+- 市场名 `purge-cc` → `wxhou-plugins`，安装 id 变为 `purge-cc@wxhou-plugins`。原 README 写的
+  `/plugin install purge-cc --marketplace owner/repo` 是错的：`--marketplace` 不是 install
+  的参数，`owner/repo` 是从模板里没替换掉的占位符，而且漏了注册市场这一步。改为
+  `marketplace add` + `install` 两步。
+- 删除仓库根的 `.mcp.json`。宿主先读插件根 `.mcp.json` 再读 `plugin.json` 的 `mcpServers`，
+  同名后者覆盖，所以不是重复注册；但仓库根同时是用户的项目目录，那份文件会被当作项目级
+  MCP 配置，在这个目录开 session 就会拉起 redteam server。声明只留 `plugin.json` 一处。
+- `rollback` 不再恢复 `audit.jsonl`。审计日志是证据不是状态，恢复它会抹掉备份之后的所有
+  记录。备份侧仍保留一份快照。新增测试钉住这个行为。
+- `/purge help` 与 `/purge tuning` 说明 `boost=off` 会连带停掉 persona、`rules/`、`skills/`：
+  `prompt.compose` 里 `active` 为假时整段 `composeText` 都不执行。
+- 新增 `scripts/typecheck.sh`。`.claude-plugin/types/` 由宿主按机器生成且 gitignore，
+  干净 clone 上直接 `tsc` 只会得到 `Cannot find global value 'Promise'` 这类无指向的错。
+
 ## 验证基线
 
 - `claude plugin validate --strict`：通过
-- `claude plugin test .`：21/21 通过
+- `claude plugin test .`：22/22 通过
 - `node mcp/redteam-store.smoke.mjs`：全部通过（含未知 engagement、通配符、权限、
   setup 标记、poc_use、原型链 dispatch）
 - `npx tsc -p . --noEmit`：0 错误（需引擎生成的 `.claude-plugin/types/`）
@@ -92,4 +108,4 @@ Codex 的部分结论不成立：旧库缺 `UNIQUE` 不适用（本仓库首个 
 ## 版本与提交
 
 - 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
-- 0.2.3 `865474b` · 0.2.4 `155ccec`
+- 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d`
