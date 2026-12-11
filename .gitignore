@@ -5,3 +5,4 @@
 .mcpb-cache/
 .claude-plugin/types/
 node_modules/
+sessions/raw/

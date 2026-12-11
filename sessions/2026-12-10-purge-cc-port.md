@@ -1,0 +1,90 @@
+# purge-cc 移植与发布会话摘要（2026-12-10）
+
+本文件是一次 Claude Code 会话的整理稿，只保留决策、根因、提交与验证结果。
+原始 transcript 含本地路径、工具输出和一次二进制 strings 转储，不随仓库发布。
+
+## 起点
+
+把 `dsh-purge`（DSH 专用插件）移植为 Claude Code 插件 `purge-cc`，发布在
+`https://github.com/wxhou/purge-cc`，安装方式：
+
+```
+/plugin install purge-cc --marketplace wxhou/purge-cc
+```
+
+移植范围：`/purge` 控制面（status/selfcheck/audit/backup/rollback/rules/presets/
+tuning/policy/cwd/probe/rewind/redteam）、上游 persona preset、6 个角色 prompt、
+23 个红队技能、65 个 `redteam_*` MCP 工具，以及本地 SQLite 存储
+（`node:sqlite`，`~/.claude/purge-cc/redteam/redteam.db`）。
+
+## 0.2.0：审计修复（commit 6b265c0）
+
+| 问题 | 根因 | 修复 |
+| --- | --- | --- |
+| `/purge rewind` 从 `command.run` 调 `session.load` 被拒 | 引擎不允许在命令 hook 内换掉它正持有的会话 | 命令只置延迟标记，改在 `session.state` 的 idle 阶段换会话 |
+| 重试阶梯永远停在 nudge | 每次 `$.prompt.submit` 都是新 turn，`turnId` 不同，旧判断恒为假 | 改存 `pending` + source + 5 分钟窗口 |
+| `/purge policy strict` 无效果 | `prompt.compose` 从未读取 policy | compose 按 `strict/fallback/always` 决定是否注入 cwd 文件 |
+| `autoContinueMax` 无法解析 | 所有非布尔键都落进 injectPosition 分支 | 独立数值分支，范围 1..5 |
+| MCP `LIKE` 通配符未转义 | 用户输入的 `%`/`_` 直接进 LIKE | `likePattern()` 转义 `\ % _`，所有站点配 `ESCAPE` |
+| `ESCAPE '\'` 实际编译成 `ESCAPE ''` | JS 双引号字符串吃掉反斜杠 | 源码改为 `ESCAPE '\\'`；smoke 证实运行时是一个反斜杠 |
+| 不存在的数字 engagement id 会写孤儿资产 | `engId` 不校验数字 id | 数字 id 查库，不存在即报错；重名报歧义 |
+| DB 文件权限 644 | 未收紧 | DB 0600、目录 0700 |
+| `.setup-complete` 不影响 onboarding | preflight 未读标记 | `complete = 有标记 && 无缺失`，`first_run = 无标记` |
+| 5xx 被当作探测在线 | 判据错误 | 改为 `status < 500` |
+
+真实 REPL 验证过 rewind 全链路：`cleared the conversation`、上下文 24%→0%、
+`dropped 1 rows`，`/purge rewind restore` 能取回被删请求。
+
+## 0.2.1：复审补洞（commit c6b4c77）
+
+- 延迟 rewind 增加 30 秒窗口：错过的 idle 事件不能让标记永久悬挂、误删后续轮次。
+- `fallback` 策略改为检查规则目录里是否真有 `.md`；删光规则后不再误判“有自己的规则”。
+- 重试提交失败不再产生未处理 rejection。
+
+## 0.2.2：文档纠错（commits 1edf1da、1ec9c5e）
+
+- README 曾称 rewind 草稿存 `rewind-draft.json`；实际只在插件内存，已如实改写。
+- `redteam-setup` 技能照抄上游 npm 口径说“不含 9 份攻击链技能”；本插件技能随包分发，
+  改为“技能随包、二进制不随包”。
+
+## 0.2.3：Codex 独立复核（commit 865474b）
+
+Codex（read-only）确认 LIKE 转义与 engagement 校验无误，同时指出：
+
+- 重试提交失败后 `pending:true` 仍在、成功日志照发 → 失败时回滚 `retries-1`/`pending:false`，
+  成功日志移到提交真正 resolve 之后。
+- `redteam_poc_use` 直接用 `engId`，名称解析不到会静默写 `engagement_id=NULL`
+  → 传了 engagement 就必须解析成功。
+- MCP dispatch 用 `HANDLERS[name]` 会穿透原型链（`toString` 能绕过 unknown-tool）
+  → `Object.hasOwn` + `typeof function`。
+- “No silent partial matching” 注释与唯一子串匹配的行为矛盾 → 改注释。
+
+Codex 的部分结论不成立：旧库缺 `UNIQUE` 不适用（本仓库首个 schema 就有）；测试未跑是因为
+它的只读沙箱不能建临时目录，本机已补跑。
+
+## 0.2.4：tuning 白名单（commit 155ccec）
+
+旧版 `tuning.json` 残留 `contextManagement`，解析用 `key in current` 判断，导致该键被当作
+合法键；手改坏的 `injectPosition: "middle"` 会静默让 persona 不注入。现在读取时按声明键
+逐项校验类型/范围，非法值按 key 回退默认，未知键丢弃。新增对应测试。
+
+## 验证基线
+
+- `claude plugin validate --strict`：通过
+- `claude plugin test .`：21/21 通过
+- `node mcp/redteam-store.smoke.mjs`：全部通过（含未知 engagement、通配符、权限、
+  setup 标记、poc_use、原型链 dispatch）
+- `npx tsc -p . --noEmit`：0 错误（需引擎生成的 `.claude-plugin/types/`）
+
+## 已知限制
+
+1. `session.state` 中先 `next(e)` 再换会话；若宿主下层 hook 改了 transcript，理论上有竞态。
+2. rewind 30 秒窗口内若出现无关 idle，仍可能误删（正常时序下 idle 紧随命令）。
+3. rewind 草稿只在内存，插件重载/重启丢失。
+4. 规则目录存在但不可读时，`prompt.compose` 会整体失败。
+5. 全新 clone 直接 `tsc` 需要 `.claude-plugin/types/`（引擎生成、gitignore）。
+
+## 版本与提交
+
+- 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
+- 0.2.3 `865474b` · 0.2.4 `155ccec`
