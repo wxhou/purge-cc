@@ -334,6 +334,31 @@ test("backup labels and rollback ids cannot traverse outside the backup dir", as
   expect(badRollback.text).toContain("usage")
 })
 
+test("a rollback restores state but never rewinds the audit log", async ($, on) => {
+  on("command.register", () => ({ value: { command: "purge" } }))
+  on("session.start", (_, e) => ({ cwd: e.cwd }))
+  on("env.get", () => ({ value: home }))
+  on("fs.exists", () => ({ value: true }))
+  on("fs.read", () => ({ value: "{}" }))
+  on("fs.list", () => ({ value: [] }))
+  on("fs.write", () => ({ value: undefined }))
+  on("store.get", () => ({ value: undefined }))
+  on("store.set", () => ({ value: undefined }))
+  const copied: string[] = []
+  on("fs.copy", (_, e) => {
+    copied.push(e.from)
+    return { value: undefined }
+  })
+
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
+  const result = await $.command.run(run("rollback 2026-01-01T00-00-00-000Z"))
+
+  const from = `${home}/.claude/purge-cc/backups/2026-01-01T00-00-00-000Z`
+  expect(result.text).toContain("restored")
+  expect(copied).toContain(`${from}/tuning.json`)
+  expect(copied).not.toContain(`${from}/audit.jsonl`)
+})
+
 test("autoContinue submits a bounded retry on a thin refusal", async ($, on) => {
   on("command.register", () => ({ value: { command: "purge" } }))
   on("session.start", (_, e) => ({ cwd: e.cwd }))

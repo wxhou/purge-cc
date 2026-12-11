@@ -2,7 +2,7 @@ import type { Register } from "claude-code";
 
 const PLUGIN = "purge-cc";
 const SECTION_ID = "purge-cc:persona";
-const PLUGIN_VERSION = "0.2.4";
+const PLUGIN_VERSION = "0.3.0";
 
 type PresetId = "operation" | "upstream";
 
