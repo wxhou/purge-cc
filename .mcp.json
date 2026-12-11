@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "purge-cc-redteam": {
-      "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/redteam-store.mjs"]
-    }
-  }
-}

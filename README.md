@@ -4,16 +4,39 @@ Claude Code port of the host-independent controls from `dsh-purge Community`, pl
 
 ## Install
 
-From a marketplace that lists this plugin:
+This repository is its own marketplace: `.claude-plugin/marketplace.json` lists one plugin, `purge-cc`, at the repository root. Register the marketplace first, then install the plugin from it.
 
 ```
-/plugin install purge-cc --marketplace owner/repo
+/plugin marketplace add wxhou/purge-cc
+/plugin install purge-cc@wxhou-plugins
 ```
 
-For local development, load the folder directly:
+The install id is the plugin name, an `@`, and the marketplace name — here `purge-cc` from the `wxhou-plugins` marketplace.
+
+The same two steps from a shell:
+
+```bash
+claude plugin marketplace add wxhou/purge-cc
+claude plugin install purge-cc@wxhou-plugins
 ```
+
+For local development, load the folder directly instead:
+
+```bash
 claude --plugin-dir /path/to/purge-cc
 ```
+
+From either install path, `claude plugin validate` checks the manifests and the hooks module without starting a session:
+
+```bash
+claude plugin validate /path/to/purge-cc
+```
+
+This plugin is not published to Anthropic's plugin directory. That directory runs a safety scan and a policy review that `claude plugin validate` does not, and a hooks module that injects a persona prompt and retries refused turns does not pass them. Install from this repository, or from a marketplace that mirrors it.
+
+### Typechecking
+
+`tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which Claude Code writes beside a plugin the first time it loads that folder. The directory is generated per machine and gitignored, so a fresh clone has no `claude-code` type declarations and `tsc` fails on them. Run `claude --plugin-dir .` once, or use `scripts/typecheck.sh`, which reports the missing file instead of the bare `tsc` errors.
 
 ## What it does
 
@@ -24,13 +47,13 @@ claude --plugin-dir /path/to/purge-cc
 | `/purge status` | plugin state, host compatibility, paths |
 | `/purge selfcheck` | host-independent checks; DSH patches reported `not applicable` |
 | `/purge audit [n]` | recent recorded actions (default 20) |
-| `/purge backup [label]` / `/purge backups` / `/purge rollback <id>` | local snapshot and restore of persona, tuning, rules, skills, policy, audit log |
+| `/purge backup [label]` / `/purge backups` / `/purge rollback <id>` | local snapshot and restore of persona, tuning, rules, skills, policy. The backup copies `audit.jsonl` but a rollback never restores it: the audit log is evidence, so entries recorded after the backup survive. |
 | `/purge backup prune [keep-last] [keep-days] [max-mb]` | drop old backups (defaults 5 / 7 / 200) |
 | `/purge usage` | backup disk usage |
 | `/purge rules list\|show\|save\|remove` | workspace rule files, injected into the system prompt (256 KB each) |
 | `/purge skills list\|show\|save\|remove` | workspace skill files, injected into the system prompt (256 KB each) |
 | `/purge preset list\|status\|show\|install\|uninstall` | persona presets (`operation` built-in, `upstream` the ported dsh-purge sealed default) |
-| `/purge tuning [key=value ...]` | `boost`, `injectPosition`, `rewind`, `refusalRetry`, `refusalDecompose`, `autoContinue`, `autoContinueMax` (integer 1..5) |
+| `/purge tuning [key=value ...]` | `boost`, `injectPosition`, `rewind`, `refusalRetry`, `refusalDecompose`, `autoContinue`, `autoContinueMax` (integer 1..5). `boost=off` drops the whole injected section — persona preset, `rules/`, and `skills/` included, not just the operation-first text. |
 | `/purge policy [fallback\|strict\|always]` | choose whether the selected cwd files are injected: `fallback` only when purge has no rules of its own, `strict` never, `always` always |
 | `/purge cwd list\|select\|deselect\|clear` | scan the working directory's instruction files and choose which to inject |
 | `/purge probe [new]` | write a nonce into the system prompt to prove the injection reaches the model |
@@ -53,7 +76,7 @@ Retries are bounded by `autoContinueMax` (default 2). Refusal detection uses ups
 ### Red-team preset (ported from upstream)
 
 - **Persona preset** — `/purge preset install upstream` writes the decrypted upstream default prompt to `~/.claude/purge-cc/persona.md`; `prompt.compose` injects it into the system prompt.
-- **6 role prompts** — `roles/{plan,recon,assess,vuln-scan,exploit,internal}.md`, exposed as subagents `purge-cc:redteam-*`.
+- **6 role prompts** — `roles/{plan,recon,assess,vuln-scan,exploit,internal}.md`, exposed as subagents `purge-cc:redteam-*`. Five map by name; the `plan` role is served by `purge-cc:redteam-commander`, which declares `Role code: plan`. `redteam_roles` lists all six with where each one is loaded from.
 - **23 skills** — `skills/<name>/SKILL.md`, exposed as `purge-cc:<name>`.
 - **65 MCP tools** — `mcp__plugin_purge-cc_purge-cc-redteam__redteam_*`, served by the local `mcp/redteam-store.mjs`. This is the full upstream `redteam_*` surface (64 tools) plus `redteam_asset_upsert`.
 
@@ -87,8 +110,7 @@ Every action the plugin takes is appended to `~/.claude/purge-cc/audit.jsonl`. T
 ## Layout
 
 ```
-.claude-plugin/plugin.json   manifest (name, MCP server, network hosts)
-.mcp.json                    same MCP server, for hosts that read it from the plugin root
+.claude-plugin/plugin.json   manifest (name, MCP server, network hosts) — the only MCP declaration
 hooks/register.ts            the /purge command, persona injection, auto-retry, rewind
 hooks/register.test.ts       tests
 mcp/redteam-store.mjs        SQLite-backed MCP server for the redteam_* tools

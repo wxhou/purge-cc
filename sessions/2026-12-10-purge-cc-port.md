@@ -9,8 +9,13 @@
 `https://github.com/wxhou/purge-cc`，安装方式：
 
 ```
-/plugin install purge-cc --marketplace wxhou/purge-cc
+/plugin marketplace add wxhou/purge-cc
+/plugin install purge-cc@wxhou-plugins
 ```
+
+> 初版这里写的是 `/plugin install purge-cc --marketplace wxhou/purge-cc`：`--marketplace`
+> 不是 `install` 的参数，而且漏了注册市场这一步。市场名也从 `purge-cc` 改成了
+> `wxhou-plugins`，否则安装 id 会变成 `purge-cc@purge-cc`，容易看岔。
 
 移植范围：`/purge` 控制面（status/selfcheck/audit/backup/rollback/rules/presets/
 tuning/policy/cwd/probe/rewind/redteam）、上游 persona preset、6 个角色 prompt、

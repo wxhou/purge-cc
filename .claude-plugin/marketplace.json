@@ -1,5 +1,5 @@
 {
-  "name": "purge-cc",
+  "name": "wxhou-plugins",
   "description": "purge-cc: a Claude Code plugin porting dsh-purge Community — persona presets, workspace rules, auto-retry, an injection probe, session rewind, and a local SQLite red-team store served over MCP.",
   "owner": { "name": "wxhou" },
   "plugins": [{ "name": "purge-cc", "source": "./" }]

@@ -672,7 +672,7 @@ export const register: Register = (on) => {
         "/purge rules list|show|save|remove",
         "/purge preset list|status|show|install|uninstall",
         "/purge skills list|show|save|remove",
-        "/purge tuning [key=value ...]",
+        "/purge tuning [key=value ...]   boost gates the whole injected section",
         "/purge policy [fallback|strict|always]",
         "/purge cwd list|select|deselect|clear",
         "/purge probe [new]       prove the prompt injection reaches the model",
@@ -865,7 +865,9 @@ export const register: Register = (on) => {
       }
       const dir = `${backupsDir}/${id}`;
       if (!(await $.fs.exists(dir))) return { text: render("rollback", [`missing backup ${id}`]), exitCode: 2 };
-      for (const name of ["tuning.json", "persona.md", "preset.json", "audit.jsonl"]) {
+      // The audit log is evidence, not state: restoring it would erase every
+      // entry recorded after the backup.
+      for (const name of ["tuning.json", "persona.md", "preset.json"]) {
         const from = `${dir}/${name}`;
         if (await $.fs.exists(from)) await $.fs.copy(from, `${logDir}/${name}`);
       }
@@ -1098,7 +1100,12 @@ export const register: Register = (on) => {
     if (action === "tuning") {
       const current = await readTuning();
       if (rest.length === 0) {
-        return { text: render("tuning", Object.entries(current).map(([k, v]) => `${k}=${v}`)) };
+        return { text: render("tuning", [
+          ...Object.entries(current).map(([k, v]) => `${k}=${v}`),
+          "",
+          "boost=off drops the whole injected section, not just the operation-first text:",
+          "the persona preset, rules/, and skills/ stop reaching the system prompt too.",
+        ]) };
       }
       const next: Record<string, unknown> = { ...current };
       for (const token of rest) {
