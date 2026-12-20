@@ -1065,7 +1065,7 @@ export const register: Register = (on) => {
       const statusPath = `${redteamDir}/status.json`;
       const toolkitPath = `${redteamDir}/toolkit`;
       const lines: string[] = [];
-      lines.push(`MCP server: purge-cc-redteam (tools: mcp__plugin_purge-cc_purge-cc-redteam__redteam_*)`);
+      lines.push(`MCP server: purge-cc-redteam (tools: redteam_call, redteam_schema; 65 operations)`);
       lines.push(`Store: ${redteamDir}/redteam.db`);
       if (await $.fs.exists(statusPath)) {
         try {
@@ -1088,8 +1088,8 @@ export const register: Register = (on) => {
         const dbExists = await $.fs.exists(`${redteamDir}/redteam.db`);
         lines.push(
           dbExists
-            ? "Status: store exists but no snapshot yet — call any redteam_* tool to refresh it"
-            : "Status: no store yet — call a redteam_* tool to create it",
+            ? "Status: store exists but no snapshot yet — call redteam_call once to refresh it"
+            : "Status: no store yet — call redteam_call once to create it",
         );
       }
       lines.push(`Toolkit: ${toolkitPath} ${(await $.fs.exists(toolkitPath)) ? "(present)" : "(absent)"}`);

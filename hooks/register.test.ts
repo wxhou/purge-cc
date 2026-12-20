@@ -89,6 +89,7 @@ test("redteam reports the store and the MCP tool surface", async ($, on) => {
   await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
   const result = await $.command.run(run("redteam"))
   expect(result.text).toContain("purge-cc-redteam")
+  expect(result.text).toContain("redteam_call")
   expect(result.text).toContain("assets=3")
   expect(result.text).toContain("#1 demo")
 })
