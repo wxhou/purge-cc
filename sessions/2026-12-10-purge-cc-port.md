@@ -89,6 +89,23 @@ Codex 的部分结论不成立：旧库缺 `UNIQUE` 不适用（本仓库首个 
 - 新增 `scripts/typecheck.sh`。`.claude-plugin/types/` 由宿主按机器生成且 gitignore，
   干净 clone 上直接 `tsc` 只会得到 `Cannot find global value 'Promise'` 这类无指向的错。
 
+## 0.4.0：MCP 工具面收成 2 个（commit dc1f313）
+
+`tools/list` 原来返回 65 个工具、21,255 字节 JSON schema，每次会话都进上下文。现在只暴露 2 个：
+
+- `redteam_call({ name, args })` —— 按操作名分发到原来的 65 个 handler；`name` 就是技能里
+  一直在用的 `redteam_asset_add` 这类名字。
+- `redteam_schema({ name? })` —— 不带 name 列出 65 个操作名与一句话说明；带 name 返回该操作
+  的 `description` 与 `inputSchema`。
+
+`TOOLS` / `HANDLERS` / `TOOL_INDEX` 原样保留作注册表，`missingHandlers` / `orphanHandlers`
+校验不变。`tools/list` 从 21,255 字节降到 811 字节（-96%）。
+
+26 处「落库工具」说明（20 个 skill + 6 个 agent）改为 `redteam_call` 调用式；
+`agents/*.md` 的 `mcp__plugin_purge-cc_purge-cc-redteam__*` 通配仍覆盖两个新工具。
+smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema 目录 65 条、
+单操作 inputSchema 三条检查。
+
 ## 验证基线
 
 - `claude plugin validate --strict`：通过
@@ -108,4 +125,4 @@ Codex 的部分结论不成立：旧库缺 `UNIQUE` 不适用（本仓库首个 
 ## 版本与提交
 
 - 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
-- 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d`
+- 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d` · 0.4.0 `dc1f313`
