@@ -7,7 +7,9 @@ This project is a port of `dsh-purge Community` by 小杨 / YuJunZhiXue
 The following are derived from that project and remain under its MIT license
 (the original copyright notice is preserved in LICENSE):
 
-- `assets/upstream-default-prompt.md` — the upstream default persona prompt
+- `assets/upstream-default-prompt.md` — the upstream default persona prompt as of
+  the 2026-12-10 port (upstream rewrote its default at v1.8.0 on 2026-12-15 and
+  revised it through v1.8.9; this copy has not been re-synced)
 - `roles/*.md` — the upstream red-team role prompts
 - `skills/*/SKILL.md` — the upstream red-team skills
 - `mcp/redteam-store.mjs` — a reimplementation of the upstream `redteam_*` tool
