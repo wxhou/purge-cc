@@ -2853,10 +2853,59 @@ if (orphanHandlers.length) {
   process.stderr.write(`purge-cc-redteam: handlers without tools: ${orphanHandlers.join(", ")}\n`);
 }
 
+// Two tools on the wire: a dispatcher and a schema lookup. The 65 operations
+// stay in TOOLS and HANDLERS as the registry they always were, so the names
+// the skills use remain the names redteam_call takes.
+const EXPOSED_TOOLS = [
+  {
+    name: "redteam_call",
+    description:
+      "调用一个 redteam 操作，返回该操作的 JSON 结果。name 是操作名（如 redteam_asset_add），args 是该操作的参数对象。拿不准操作名或参数时先调 redteam_schema。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "操作名，例如 redteam_asset_add；redteam_schema 可列出全部" },
+        args: { type: "object", description: "该操作的参数对象（见 redteam_schema）" },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "redteam_schema",
+    description:
+      "不带 name 时列出全部 redteam 操作名与一句话说明；带 name 时返回该操作的 description 与 inputSchema。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "操作名；省略则列出全部" },
+      },
+    },
+  },
+];
+
+function describeOperation(name) {
+  if (name === undefined || name === null || name === "") {
+    return TOOLS.map((tool) => `${tool.name} — ${tool.description}`).join("\n");
+  }
+  const tool = TOOL_INDEX.get(String(name));
+  if (!tool) throw new Error(`unknown tool: ${name}`);
+  return JSON.stringify(
+    { name: tool.name, description: tool.description, inputSchema: tool.inputSchema },
+    null,
+    2,
+  );
+}
+
 async function callTool(name, args) {
-  const handler = Object.hasOwn(HANDLERS, name) ? HANDLERS[name] : undefined;
-  if (typeof handler !== "function") throw new Error(`unknown tool: ${name}`);
-  return await handler(args ?? {});
+  if (name === "redteam_schema") return describeOperation(args?.name);
+  if (name === "redteam_call") {
+    const operation = args?.name;
+    const handler =
+      typeof operation === "string" && Object.hasOwn(HANDLERS, operation) ? HANDLERS[operation] : undefined;
+    if (typeof handler !== "function") throw new Error(`unknown tool: ${operation}`);
+    return await handler(args?.args ?? {});
+  }
+  throw new Error(`unknown tool: ${name}`);
 }
 
 function reply(id, result) {
@@ -2875,7 +2924,7 @@ async function handle(message) {
     reply(id, {
       protocolVersion: "2024-11-05",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "purge-cc-redteam", version: "0.3.0" },
+      serverInfo: { name: "purge-cc-redteam", version: "0.4.0" },
     });
     return;
   }
@@ -2885,7 +2934,7 @@ async function handle(message) {
     return;
   }
   if (method === "tools/list") {
-    reply(id, { tools: TOOLS });
+    reply(id, { tools: EXPOSED_TOOLS });
     return;
   }
   if (method === "tools/call") {

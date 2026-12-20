@@ -78,13 +78,13 @@ Retries are bounded by `autoContinueMax` (default 2). Refusal detection uses ups
 - **Persona preset** — `/purge preset install upstream` writes the decrypted upstream default prompt to `~/.claude/purge-cc/persona.md`; `prompt.compose` injects it into the system prompt.
 - **6 role prompts** — `roles/{plan,recon,assess,vuln-scan,exploit,internal}.md`, exposed as subagents `purge-cc:redteam-*`. Five map by name; the `plan` role is served by `purge-cc:redteam-commander`, which declares `Role code: plan`. `redteam_roles` lists all six with where each one is loaded from.
 - **23 skills** — `skills/<name>/SKILL.md`, exposed as `purge-cc:<name>`.
-- **65 MCP tools** — `mcp__plugin_purge-cc_purge-cc-redteam__redteam_*`, served by the local `mcp/redteam-store.mjs`. This is the full upstream `redteam_*` surface (64 tools) plus `redteam_asset_upsert`.
+- **2 MCP tools** — `redteam_call` and `redteam_schema`, served by the local `mcp/redteam-store.mjs`. `redteam_call({ name, args })` dispatches by name the full upstream `redteam_*` operation set (64 operations) plus `redteam_asset_upsert`; `redteam_schema` lists the 65 operation names or returns one operation's `description` and `inputSchema`. Keeping the wire surface at two tools keeps every operation's JSON schema out of the context until it is asked for.
 
 The MCP server stores engagements, assets, ports, vulnerabilities, credentials, WebShells, tunnels, attack chains, HTTP evidence, score points, POCs, screenshots, an evidence ledger, and open unknowns in SQLite (`node:sqlite`) at `~/.claude/purge-cc/redteam/redteam.db`. The store is local; nothing leaves the machine except the probes you explicitly ask for.
 
-`redteam_session_bind` binds a target to the session so later tools can omit the `engagement` argument, matching upstream's session-scoped resolution.
+`redteam_call({ name: "redteam_session_bind", args: { engagement } })` binds a target to the session so later operations can omit `args.engagement`, matching upstream's session-scoped resolution.
 
-Tool names in Claude Code carry the plugin and server prefix. If you rename the plugin or the MCP server, update the `mcp__plugin_purge-cc_purge-cc-redteam__*` entries in `agents/*.md` to match.
+Claude Code prefixes MCP tools with the plugin and server name, so the two tools appear as `mcp__plugin_purge-cc_purge-cc-redteam__redteam_call` and `mcp__plugin_purge-cc_purge-cc-redteam__redteam_schema`. The wildcard `mcp__plugin_purge-cc_purge-cc-redteam__*` in `agents/*.md` covers both; update it if you rename the plugin or the MCP server.
 
 ### Verifying the injection path
 
@@ -113,7 +113,7 @@ Every action the plugin takes is appended to `~/.claude/purge-cc/audit.jsonl`. T
 .claude-plugin/plugin.json   manifest (name, MCP server, network hosts) — the only MCP declaration
 hooks/register.ts            the /purge command, persona injection, auto-retry, rewind
 hooks/register.test.ts       tests
-mcp/redteam-store.mjs        SQLite-backed MCP server for the redteam_* tools
+mcp/redteam-store.mjs        SQLite-backed MCP server; dispatches the redteam_* operations
 mcp/redteam-store.smoke.mjs  end-to-end check of every tool (node mcp/redteam-store.smoke.mjs)
 assets/upstream-default-prompt.md   ported upstream sealed persona prompt
 roles/*.md                   upstream role prompts

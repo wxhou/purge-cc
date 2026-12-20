@@ -39,7 +39,7 @@ const request = (method, params) =>
   });
 
 const call = async (name, args) => {
-  const message = await request("tools/call", { name, arguments: args });
+  const message = await request("tools/call", { name: "redteam_call", arguments: { name, args: args ?? {} } });
   const text = message.result?.content?.[0]?.text ?? "";
   return { isError: Boolean(message.result?.isError), text };
 };
@@ -63,7 +63,24 @@ await request("initialize", {
 const listed = await request("tools/list", {});
 const names = listed.result.tools.map((tool) => tool.name);
 console.log(`tools: ${names.length}`);
-check("exposes the upstream redteam_* surface", names.filter((n) => n.startsWith("redteam_")).length >= 34, `${names.length}`);
+check("exposes at most five tools", names.length > 0 && names.length <= 5, `${names.length}`);
+check(
+  "exposes the dispatcher and the schema lookup",
+  names.includes("redteam_call") && names.includes("redteam_schema"),
+  names.join(", "),
+);
+
+const catalog = await request("tools/call", { name: "redteam_schema", arguments: {} });
+const catalogText = catalog.result?.content?.[0]?.text ?? "";
+check("schema lists every operation", (catalogText.match(/^redteam_/gm) ?? []).length === 65, catalogText.slice(0, 80));
+
+const schema = await request("tools/call", { name: "redteam_schema", arguments: { name: "redteam_asset_add" } });
+const schemaText = schema.result?.content?.[0]?.text ?? "";
+check(
+  "schema returns one operation's inputSchema",
+  schemaText.includes('"inputSchema"') && schemaText.includes('"ip"'),
+  schemaText.slice(0, 120),
+);
 
 const open = await call("redteam_engagement_open", { target: "测试单位", scope: ["10.0.0.0/24"] });
 check("engagement_open works", open.text.includes('"ok": true'), open.text);

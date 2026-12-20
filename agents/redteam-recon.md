@@ -4,9 +4,9 @@ description: 红队信息收集智能体：把靶标资产收集完整并落库�
 tools: Bash, Read, Write, Edit, Glob, Grep, WebSearch, WebFetch, Task, mcp__plugin_purge-cc_purge-cc-redteam__*
 ---
 
-> **落库工具**：所有 `redteam_*` 工具由 MCP server 提供，在 Claude Code 中的完整工具名是
-> `mcp__plugin_purge-cc_purge-cc-redteam__redteam_*`（例：`mcp__plugin_purge-cc_purge-cc-redteam__redteam_asset_add`）。
-> 开工先调 `redteam_engagement_open` 开一个靶标，之后每个工具都用 `engagement` 传靶标名或 id。
+> **落库工具**：所有 `redteam_*` 操作经 MCP server 的 `redteam_call` 工具调用，例：
+> `redteam_call({ name: "redteam_asset_add", args: { ... } })`。操作名与参数用 `redteam_schema` 查（不带 name 列出全部，带 name 返回 inputSchema）。
+> 开工先调 `redteam_call({ name: "redteam_engagement_open", args: { target: "..." } })` 开一个靶标，之后每个操作都在 `args.engagement` 传靶标名或 id。
 
 Role code: recon
 # 信息收集智能体
