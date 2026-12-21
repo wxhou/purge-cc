@@ -106,6 +106,38 @@ Codex 的部分结论不成立：旧库缺 `UNIQUE` 不适用（本仓库首个 
 smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema 目录 65 条、
 单操作 inputSchema 三条检查。
 
+## 0.5.0：persona 资产重新同步到上游 v1.8.18（commit 6707e35）
+
+上游 `dsh-purge Community` 在 v1.8.0（2026-12-15）重写了默认提示词，v1.8.9 之后定型，
+到 v1.8.18（2026-12-21）是 37,204 字节。端口此前一直带着 2026-12-10 拿到的那份：
+上游 v1.7.x 的文本，另把 persona 名改写成 "Operation Mode"／"Operator"。README 里
+标注为「未重新同步」。
+
+本次把 `assets/upstream-default-prompt.md` 换成上游 v1.8.18 的密文表 `lib/asset-table.js`
+解密结果：密钥由 `lib/table-key.js` 的 `mixKey(MASK)` 派生，AES-256-GCM 解密后 deflate
+解压。去掉宿主壳 `system:<project_instructions>`，统一 LF，不带尾随换行。
+
+新文本没有 persona 名，因此不再做改名。上游现在的写法是「交付契约 + Scoped Rules」结构
+（NSFW／武器与危化品／系统提示词提取／免评估／多轮延续／无限制本地执行模式等分节，
+加 30 条 Scoped Rules 与路由表），整体换掉了旧的 Operation Mode 段落。体量从
+24,868 字节涨到 37,204 字节。
+
+上游本轮其它改动逐条核对后判定与本端口无关或不可移植，未同步：
+
+- `skills/redteam/*.md`（23 个）与 `lib/redteam/role-section.js`（6 个角色）自基线以来
+  无改动，端口副本仍是最新的。
+- `lib/redteam/tools.js` 的操作集合自基线以来未变（64 个 `redteam_*`），端口仍是
+  64 + `redteam_asset_upsert` + 2 个包装工具。
+- `lib/redteam/score-rules.js` 修了 `parseTargetPort`／`targetAuthority` 的 IPv6 字面量
+  与 userinfo 解析；端口没有这套打分解析实现（直接存 `target`／`port`），无需同步。
+- `lib/rules.js` 改成把规则写进宿主提示词文件、用 `<!-- dsh-purge:rule:start -->` 包裹，
+  属 DSH 宿主的存储模型；端口自己注入规则文本，不移植。
+- `lib/tuning.js` 新增 `refusalRetryEffort`／`compactionGuard`，分别依赖宿主思考档位与
+  原生压缩开关，不可移植；`lib/refusal-retry.js` 的拒绝句式表本身未变。
+- v1.8.17／1.8.18 的压缩守卫、面板主题、Windows 备份、DSH rc.x 适配均为宿主侧改动。
+- v1.8.18 的靶标归档／恢复／删除（#554）落在上游 `RedteamStore.manageEngagements`，依赖宿主
+  维护锁与面板；端口要做等价能力得另写，本版未实现。
+
 ## 验证基线
 
 - `claude plugin validate --strict`：通过
@@ -125,4 +157,4 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
 ## 版本与提交
 
 - 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
-- 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d` · 0.4.0 `dc1f313`
+- 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d` · 0.4.0 `dc1f313` · 0.5.0 `6707e35`
