@@ -136,7 +136,7 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
   原生压缩开关，不可移植；`lib/refusal-retry.js` 的拒绝句式表本身未变。
 - v1.8.17／1.8.18 的压缩守卫、面板主题、Windows 备份、DSH rc.x 适配均为宿主侧改动。
 - v1.8.18 的靶标归档／恢复／删除（#554）落在上游 `RedteamStore.manageEngagements`，依赖宿主
-  维护锁与面板；端口要做等价能力得另写，本版未实现。
+  维护锁与面板；端口要做等价能力得另写，本版未实现（见 0.6.0）。
 
 资产整份替换，本版补两处防回归：
 
@@ -145,12 +145,41 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
 - 新增 `scripts/check-assets.mjs`：校验资产是合法 UTF-8、无 BOM、LF 行尾、sha256 对齐记录
   的上游构建，并核对 6 个角色与 23 个技能齐全。资产再次同步上游时需更新脚本里的 sha256。
 
+## 0.6.0：靶标归档 / 恢复 / 删除（commit db8bede）
+
+上游 v1.8.18（#554）在演练台面板加了靶标管理：靶标列表旁可以归档、恢复、彻底删除。
+上游的实现是目录搬家——`RedteamStore.manageEngagements` 把靶标目录移到
+`archived-engagements/<uuid>/`；归档前校验创建时间没变、且没有会话绑定或任务在跑；恢复不
+覆盖同名靶标；删除必须输入完整名称。
+
+端口没有面板，存储模型也不同（单个 SQLite 库，不是目录树），所以这四个动作落到 MCP
+工具面：
+
+- `redteam_engagement_list` —— 活跃靶标与已归档靶标，归档项带 `token`。
+- `redteam_engagement_archive({ engagement, created_at? })` —— 归档：靶标行移出 `engagement`
+  表，数据行留在原处，名字因此可以复用，归档后的 id 再写入会被明确拒绝。会话仍绑定该靶标
+  时拒绝；传了 `created_at` 而与现值不符，说明靶标自上次查看后被改动过，也拒绝。
+- `redteam_engagement_restore({ token })` —— 恢复：靶标连同数据行回到活跃表。同名活跃靶标
+  存在时拒绝，不覆盖已有数据。
+- `redteam_engagement_delete({ token, confirm_name })` —— 彻底删除：清掉该靶标名下的全部
+  数据行（资产及其端口/服务/指纹/别名，以及凭据、访问会话、WebShell、隧道、漏洞、评分、
+  攻击链、HTTP 证据、截图、证据台账、未知项、POC 使用记录），不可恢复；`confirm_name` 必须
+  与靶标全名一致。
+
+存储改动只有新增一张 `engagement_archive` 表，不动既有表结构，旧库直接可用，不需要迁移。
+靶标行离开 `engagement` 表后，同名再开就是另一个新靶标；归档 id 在 `engId()` 里给的是
+「已归档，先恢复」而不是含糊的「找不到」。
+
+smoke 新增 21 条断言覆盖整条链路：绑定中拒绝归档、解绑后可归档、归档项离开活跃列表、
+归档后不能写入、名字可复用、恢复不覆盖、创建时间不符拒绝归档、恢复后数据还在、确认名不符
+拒绝删除、删除后数据确实没了。
+
 ## 验证基线
 
 - `claude plugin validate --strict`：通过
 - `claude plugin test .`：23/23 通过
 - `node mcp/redteam-store.smoke.mjs`：全部通过（含未知 engagement、通配符、权限、
-  setup 标记、poc_use、原型链 dispatch）
+  setup 标记、poc_use、原型链 dispatch、靶标归档/恢复/删除链路 21 条）
 - `node scripts/check-assets.mjs`：通过（persona 资产 UTF-8 / 无 BOM / LF / sha256 对齐
   上游 v1.8.18；6 个角色、23 个技能齐全）
 - `npx tsc -p . --noEmit`：0 错误（需引擎生成的 `.claude-plugin/types/`）
@@ -162,8 +191,11 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
 3. rewind 草稿只在内存，插件重载/重启丢失。
 4. 规则目录存在但不可读时，`prompt.compose` 会整体失败。
 5. 全新 clone 直接 `tsc` 需要 `.claude-plugin/types/`（引擎生成、gitignore）。
+6. `redteam_engagement_delete` 直接删库里的行，不经 `/purge backup`（备份只覆盖
+   persona/tuning/rules/skills/policy，不含 redteam 库），删掉就找不回来了。
 
 ## 版本与提交
 
 - 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
 - 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d` · 0.4.0 `dc1f313` · 0.5.0 `6707e35`
+  · 0.6.0 `db8bede`
