@@ -138,12 +138,21 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
 - v1.8.18 的靶标归档／恢复／删除（#554）落在上游 `RedteamStore.manageEngagements`，依赖宿主
   维护锁与面板；端口要做等价能力得另写，本版未实现。
 
+资产整份替换，本版补两处防回归：
+
+- `hooks/register.test.ts` 新增一条测试，钉住 `preset install upstream` 把捆绑资产原样写进
+  `persona.md`；此前没有测试覆盖这条路径，资产缺失要到用户手上才会暴露。
+- 新增 `scripts/check-assets.mjs`：校验资产是合法 UTF-8、无 BOM、LF 行尾、sha256 对齐记录
+  的上游构建，并核对 6 个角色与 23 个技能齐全。资产再次同步上游时需更新脚本里的 sha256。
+
 ## 验证基线
 
 - `claude plugin validate --strict`：通过
-- `claude plugin test .`：22/22 通过
+- `claude plugin test .`：23/23 通过
 - `node mcp/redteam-store.smoke.mjs`：全部通过（含未知 engagement、通配符、权限、
   setup 标记、poc_use、原型链 dispatch）
+- `node scripts/check-assets.mjs`：通过（persona 资产 UTF-8 / 无 BOM / LF / sha256 对齐
+  上游 v1.8.18；6 个角色、23 个技能齐全）
 - `npx tsc -p . --noEmit`：0 错误（需引擎生成的 `.claude-plugin/types/`）
 
 ## 已知限制

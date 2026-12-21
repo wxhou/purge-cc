@@ -642,3 +642,29 @@ test("tuning reads only known keys with valid values", async ($, on) => {
   const rejected = await $.command.run(run("tuning contextManagement=on"))
   expect(rejected.text).toContain("unknown key")
 })
+
+test("preset install upstream writes the bundled asset verbatim", async ($, on) => {
+  const asset = "persona asset body\nsecond line"
+  on("command.register", () => ({ value: { command: "purge" } }))
+  on("session.start", (_, e) => ({ cwd: e.cwd }))
+  on("env.get", () => ({ value: home }))
+  on("fs.exists", () => ({ value: false }))
+  on("fs.read", (_, e) => ({
+    value: String(e.path ?? "").endsWith("assets/upstream-default-prompt.md") ? asset : "",
+  }))
+  const written: { path: string; content: string }[] = []
+  on("fs.write", (_: any, e: any) => {
+    written.push({ path: String(e.path ?? ""), content: String(e.text ?? "") })
+    return { value: undefined }
+  })
+  on("fs.list", () => ({ value: [] }))
+  on("fs.remove", () => ({ value: undefined }))
+  on("store.get", () => ({ value: undefined }))
+  on("store.set", () => ({ value: undefined }))
+
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true })
+  const result = await $.command.run(run("preset install upstream"))
+  expect(result.text).toContain("installed preset upstream")
+  const installed = written.find((w) => w.path.endsWith("persona.md"))
+  expect(installed?.content).toBe(asset)
+})

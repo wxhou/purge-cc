@@ -38,6 +38,14 @@ This plugin is not published to Anthropic's plugin directory. That directory run
 
 `tsconfig.json` extends `.claude-plugin/types/tsconfig.json`, which Claude Code writes beside a plugin the first time it loads that folder. The directory is generated per machine and gitignored, so a fresh clone has no `claude-code` type declarations and `tsc` fails on them. Run `claude --plugin-dir .` once, or use `scripts/typecheck.sh`, which reports the missing file instead of the bare `tsc` errors.
 
+### Asset check
+
+`scripts/check-assets.mjs` checks the bundled persona asset against the upstream build it was taken from: valid UTF-8, no BOM, LF line endings, and the recorded sha256. It also counts the bundled roles and skills, so a deleted file is caught before a release. Update the recorded sha256 when you re-sync the asset from upstream.
+
+```bash
+node scripts/check-assets.mjs
+```
+
 ## What it does
 
 ### `/purge` — plugin control surface
