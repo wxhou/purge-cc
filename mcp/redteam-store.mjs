@@ -7,6 +7,7 @@ import { mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync, rmSync
 import { homedir } from "node:os";
 import { join, resolve, relative, dirname, basename, isAbsolute, sep } from "node:path";
 import { connect } from "node:net";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 let DatabaseSync;
@@ -148,6 +149,15 @@ CREATE TABLE IF NOT EXISTS engagement (
   name TEXT NOT NULL UNIQUE,
   scope TEXT,
   created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS engagement_archive (
+  token TEXT PRIMARY KEY,
+  engagement_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  scope TEXT,
+  created_at TEXT,
+  archived_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS segment (
@@ -363,7 +373,13 @@ const engId = (args) => {
     // An id that names no target must fail loudly: accepting it writes rows
     // that no target-scoped view can read back.
     const row = db.prepare("SELECT id FROM engagement WHERE id = ?").get(numeric);
-    if (!row) throw new Error(`engagement ${numeric} not found; open it first with redteam_engagement_open`);
+    if (!row) {
+      const archived = db.prepare("SELECT name FROM engagement_archive WHERE engagement_id = ?").get(numeric);
+      if (archived) {
+        throw new Error(`target "${archived.name}" is archived; restore it with redteam_engagement_restore first`);
+      }
+      throw new Error(`engagement ${numeric} not found; open it first with redteam_engagement_open`);
+    }
     return Number(row.id);
   }
   const row = db.prepare("SELECT id FROM engagement WHERE name = ?").get(text);
@@ -377,6 +393,10 @@ const engId = (args) => {
   if (similar.length > 1) {
     throw new Error(`engagement "${text}" is ambiguous; candidates: ${similar.map((r) => r.name).join(", ")}`);
   }
+  const archived = archivedEngagement(text);
+  if (archived) {
+    throw new Error(`target "${archived.name}" is archived; restore it with redteam_engagement_restore first`);
+  }
   return null;
 };
 
@@ -389,6 +409,75 @@ function requireEngagement(args) {
     );
   }
   return id;
+}
+
+// An archived target keeps its rows but leaves the active table, so a name can
+// be reused and an archived id can never be written to by accident.
+function archivedEngagement(idOrName) {
+  const text = String(idOrName ?? "").trim();
+  if (!text) return null;
+  const numeric = Number(text);
+  if (Number.isInteger(numeric)) {
+    return db.prepare("SELECT * FROM engagement_archive WHERE engagement_id = ?").get(numeric) ?? null;
+  }
+  return db.prepare("SELECT * FROM engagement_archive WHERE name = ?").get(text) ?? null;
+}
+
+function resolveActiveEngagement(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) throw new Error("engagement is required: pass an engagement id or a target name");
+  const numeric = Number(text);
+  let row = null;
+  if (Number.isInteger(numeric)) row = db.prepare("SELECT * FROM engagement WHERE id = ?").get(numeric);
+  if (!row) row = db.prepare("SELECT * FROM engagement WHERE name = ?").get(text);
+  if (!row) {
+    const archived = archivedEngagement(text);
+    if (archived) {
+      throw new Error(`target "${archived.name}" is archived; restore it with redteam_engagement_restore first`);
+    }
+    throw new Error(`engagement "${text}" not found; open it first with redteam_engagement_open`);
+  }
+  return row;
+}
+
+// Everything a target owns, in the order a hard delete must empty it: the
+// engagement-scoped rows first, then the rows hanging off its assets.
+const ENGAGEMENT_SCOPED_TABLES = [
+  "shot",
+  "evidence",
+  "unknown",
+  "poc_use",
+  "score_hit",
+  "score_point",
+  "attack_step",
+  "attack_file",
+  "http_evidence",
+  "tunnel",
+  "webshell",
+  "access_session",
+  "credential",
+  "vuln",
+  "edge",
+  "agent_slot",
+];
+
+function deleteEngagementData(id) {
+  for (const table of ENGAGEMENT_SCOPED_TABLES) {
+    db.prepare(`DELETE FROM ${table} WHERE engagement_id = ?`).run(id);
+  }
+  const assetIds = db.prepare("SELECT id FROM asset WHERE engagement_id = ?").all(id).map((r) => Number(r.id));
+  if (assetIds.length) {
+    const marks = assetIds.map(() => "?").join(",");
+    const portIds = db.prepare(`SELECT id FROM port WHERE asset_id IN (${marks})`).all(...assetIds).map((r) => Number(r.id));
+    if (portIds.length) {
+      const portMarks = portIds.map(() => "?").join(",");
+      db.prepare(`DELETE FROM service WHERE port_id IN (${portMarks})`).run(...portIds);
+    }
+    db.prepare(`DELETE FROM fingerprint WHERE asset_id IN (${marks})`).run(...assetIds);
+    db.prepare(`DELETE FROM port WHERE asset_id IN (${marks})`).run(...assetIds);
+    db.prepare(`DELETE FROM asset_name WHERE asset_id IN (${marks})`).run(...assetIds);
+  }
+  db.prepare("DELETE FROM asset WHERE engagement_id = ?").run(id);
 }
 
 function json(value) {
@@ -562,6 +651,44 @@ const TOOLS = [
         scope: { type: "array", items: { type: "string" }, description: "授权范围 CIDR 列表" },
       },
       required: ["target"],
+    },
+  },
+  {
+    name: "redteam_engagement_list",
+    description: "列出所有靶标：活跃靶标与已归档靶标。",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "redteam_engagement_archive",
+    description: "归档一个靶标：移出活跃列表，数据保留，名字可以复用。会话仍绑定在该靶标时拒绝归档。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        engagement: { type: "string", description: "靶标 id 或单位名称" },
+        created_at: { type: "string", description: "归档前看到的创建时间，用于确认靶标未被改动" },
+      },
+      required: ["engagement"],
+    },
+  },
+  {
+    name: "redteam_engagement_restore",
+    description: "恢复一个已归档靶标。同名活跃靶标存在时拒绝，不会覆盖已有数据。",
+    inputSchema: {
+      type: "object",
+      properties: { token: { type: "string", description: "归档列表里的 token" } },
+      required: ["token"],
+    },
+  },
+  {
+    name: "redteam_engagement_delete",
+    description: "彻底删除一个已归档靶标及其全部数据，不可恢复，必须输入完整名称确认。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: { type: "string", description: "归档列表里的 token" },
+        confirm_name: { type: "string", description: "确认名称，必须与靶标全名一致" },
+      },
+      required: ["token", "confirm_name"],
     },
   },
   {
@@ -1508,12 +1635,98 @@ const HANDLERS = {
       .prepare("SELECT COUNT(*) AS n FROM asset WHERE engagement_id = ?")
       .get(id);
     SESSION_BINDING.engagementId = id;
+    const archived = db.prepare("SELECT token FROM engagement_archive WHERE name = ?").get(name);
     return json({
       ok: true,
       engagement: { id, name },
       stats: { assets: Number(stats.n) },
       bound: id,
       note: "this session is bound to the target; later tools may omit the engagement argument",
+      ...(archived
+        ? { archived_note: `an archived target with this name exists (token ${archived.token}); it keeps its own data` }
+        : {}),
+    });
+  },
+
+  redteam_engagement_list() {
+    const engagements = db
+      .prepare("SELECT id, name, created_at FROM engagement ORDER BY id")
+      .all();
+    const archived = db
+      .prepare("SELECT token, engagement_id, name, created_at, archived_at FROM engagement_archive ORDER BY archived_at DESC, engagement_id DESC")
+      .all();
+    return json({
+      ok: true,
+      engagements,
+      archived,
+      note: "archived targets keep their rows; restore one to make it writable again",
+    });
+  },
+
+  redteam_engagement_archive(args) {
+    const row = resolveActiveEngagement(args.engagement);
+    const id = Number(row.id);
+    if (boundEngagementId() === id) {
+      throw new Error(
+        `target "${row.name}" is still bound to this session; clear the binding before archiving it`,
+      );
+    }
+    if (args.created_at !== undefined && String(args.created_at) !== String(row.created_at)) {
+      throw new Error("target changed; refresh the list before archiving it");
+    }
+    const token = randomUUID();
+    const archivedAt = now();
+    db.prepare(
+      "INSERT INTO engagement_archive (token, engagement_id, name, scope, created_at, archived_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(token, id, row.name, row.scope ?? null, row.created_at ?? null, archivedAt);
+    db.prepare("DELETE FROM engagement WHERE id = ?").run(id);
+    return json({
+      ok: true,
+      archived: { token, id, name: row.name, created_at: row.created_at, archived_at: archivedAt },
+      note: "data is kept; restore with redteam_engagement_restore, remove with redteam_engagement_delete",
+    });
+  },
+
+  redteam_engagement_restore(args) {
+    const token = String(args.token ?? "").trim();
+    if (!token) throw new Error("token is required");
+    const row = db.prepare("SELECT * FROM engagement_archive WHERE token = ?").get(token);
+    if (!row) throw new Error("archive token not found");
+    const clash = db.prepare("SELECT id FROM engagement WHERE name = ?").get(row.name);
+    if (clash) {
+      throw new Error(
+        `an active target named "${row.name}" already exists; archive it first — restore never overwrites existing data`,
+      );
+    }
+    db.prepare("INSERT INTO engagement (id, name, scope, created_at) VALUES (?, ?, ?, ?)").run(
+      row.engagement_id,
+      row.name,
+      row.scope ?? null,
+      row.created_at ?? null,
+    );
+    db.prepare("DELETE FROM engagement_archive WHERE token = ?").run(token);
+    return json({
+      ok: true,
+      restored: { id: Number(row.engagement_id), name: row.name, created_at: row.created_at },
+      note: "the target is active again; its archived rows are readable",
+    });
+  },
+
+  redteam_engagement_delete(args) {
+    const token = String(args.token ?? "").trim();
+    if (!token) throw new Error("token is required");
+    const row = db.prepare("SELECT * FROM engagement_archive WHERE token = ?").get(token);
+    if (!row) throw new Error("archive token not found");
+    const confirm = String(args.confirm_name ?? "");
+    if (confirm !== row.name) {
+      throw new Error("confirmation name does not match; nothing was deleted");
+    }
+    deleteEngagementData(Number(row.engagement_id));
+    db.prepare("DELETE FROM engagement_archive WHERE token = ?").run(token);
+    return json({
+      ok: true,
+      deleted: { id: Number(row.engagement_id), name: row.name },
+      note: "the archived target and everything it owned are gone",
     });
   },
 

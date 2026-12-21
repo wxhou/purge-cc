@@ -72,7 +72,7 @@ check(
 
 const catalog = await request("tools/call", { name: "redteam_schema", arguments: {} });
 const catalogText = catalog.result?.content?.[0]?.text ?? "";
-check("schema lists every operation", (catalogText.match(/^redteam_/gm) ?? []).length === 65, catalogText.slice(0, 80));
+check("schema lists every operation", (catalogText.match(/^redteam_/gm) ?? []).length === 69, catalogText.slice(0, 80));
 
 const schema = await request("tools/call", { name: "redteam_schema", arguments: { name: "redteam_asset_add" } });
 const schemaText = schema.result?.content?.[0]?.text ?? "";
@@ -447,6 +447,100 @@ check(
   pocUseGhost.isError && pocUseGhost.text.includes("no engagement bound"),
   pocUseGhost.text,
 );
+
+// Engagement archive: upstream ships this as a panel action, the port exposes
+// it on the MCP surface.
+const targetId = JSON.parse(open.text).engagement.id;
+
+const listBefore = await call("redteam_engagement_list", {});
+check("engagement_list shows the active target", listBefore.text.includes("测试单位"), listBefore.text);
+
+await call("redteam_session_bind", { engagement: "测试单位" });
+
+const archiveWhileBound = await call("redteam_engagement_archive", { engagement: "测试单位" });
+check(
+  "archiving a target this session still holds is refused",
+  archiveWhileBound.isError && archiveWhileBound.text.includes("still bound"),
+  archiveWhileBound.text,
+);
+
+await call("redteam_session_bind", { action: "clear" });
+
+const archived = await call("redteam_engagement_archive", { engagement: "测试单位" });
+check("archive works once the binding is cleared", archived.text.includes('"ok": true'), archived.text);
+const token = archived.isError ? "" : (JSON.parse(archived.text).archived?.token ?? "");
+check("archive hands back a token", token.length > 0, archived.text);
+
+const listAfter = await call("redteam_engagement_list", {});
+const afterState = listAfter.isError ? { engagements: [] } : JSON.parse(listAfter.text);
+check(
+  "the archived target leaves the active list",
+  !afterState.engagements.some((one) => one.name === "测试单位"),
+  listAfter.text,
+);
+check("the archived target shows up in the archive list", listAfter.text.includes(token), listAfter.text);
+
+const writeArchived = await call("redteam_asset_query", { engagement: String(targetId) });
+check(
+  "an archived target cannot be written to",
+  writeArchived.isError && writeArchived.text.includes("archived"),
+  writeArchived.text,
+);
+
+const reopened = await call("redteam_engagement_open", { target: "测试单位" });
+check("the name can be reused after archiving", reopened.text.includes('"ok": true'), reopened.text);
+const secondId = reopened.isError ? -1 : JSON.parse(reopened.text).engagement.id;
+check("the reopened target is a new one", secondId !== targetId, reopened.text);
+check("the reopened target says an archived one shares the name", reopened.text.includes("archived_note"), reopened.text);
+
+const restoreClash = await call("redteam_engagement_restore", { token });
+check(
+  "restore refuses to overwrite an active target",
+  restoreClash.isError && restoreClash.text.includes("never overwrites"),
+  restoreClash.text,
+);
+
+await call("redteam_session_bind", { action: "clear" });
+
+const stale = await call("redteam_engagement_archive", {
+  engagement: String(secondId),
+  created_at: "1999-01-01T00:00:00.000Z",
+});
+check(
+  "archive refuses a target that changed since it was listed",
+  stale.isError && stale.text.includes("target changed"),
+  stale.text,
+);
+
+const secondAsset = await call("redteam_asset_add", { engagement: String(secondId), ip: "10.0.0.9", state: "alive" });
+check("the reopened target accepts data", secondAsset.text.includes('"ok": true'), secondAsset.text);
+
+const archivedSecond = await call("redteam_engagement_archive", { engagement: String(secondId) });
+const secondToken = archivedSecond.isError ? "" : (JSON.parse(archivedSecond.text).archived?.token ?? "");
+check("the second target archives too", secondToken.length > 0, archivedSecond.text);
+
+const restored = await call("redteam_engagement_restore", { token });
+check(
+  "restore brings the first target back",
+  restored.text.includes('"ok": true') && restored.text.includes(String(targetId)),
+  restored.text,
+);
+
+const dataBack = await call("redteam_asset_query", { engagement: String(targetId) });
+check("the restored target still has its data", dataBack.text.includes("10.0.0.5"), dataBack.text);
+
+const wrongConfirm = await call("redteam_engagement_delete", { token: secondToken, confirm_name: "wrong" });
+check(
+  "delete refuses a mismatched confirmation name",
+  wrongConfirm.isError && wrongConfirm.text.includes("confirmation name does not match"),
+  wrongConfirm.text,
+);
+
+const deleted = await call("redteam_engagement_delete", { token: secondToken, confirm_name: "测试单位" });
+check("delete removes the archived target", deleted.text.includes('"ok": true'), deleted.text);
+
+const gone = await call("redteam_asset_query", { engagement: String(secondId) });
+check("the deleted target's data is gone", !gone.text.includes("10.0.0.9"), gone.text);
 
 const inherited = await call("toString", {});
 check("dispatch rejects an inherited property name", inherited.isError && inherited.text.includes("unknown tool"), inherited.text);
