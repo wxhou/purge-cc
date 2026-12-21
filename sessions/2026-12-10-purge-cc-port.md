@@ -136,7 +136,7 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
   原生压缩开关，不可移植；`lib/refusal-retry.js` 的拒绝句式表本身未变。
 - v1.8.17／1.8.18 的压缩守卫、面板主题、Windows 备份、DSH rc.x 适配均为宿主侧改动。
 - v1.8.18 的靶标归档／恢复／删除（#554）落在上游 `RedteamStore.manageEngagements`，依赖宿主
-  维护锁与面板；端口要做等价能力得另写，本版未实现（见 0.6.0）。
+  维护锁与面板；端口要做等价能力得另写，本版未实现（见 0.5.1）。
 
 资产整份替换，本版补两处防回归：
 
@@ -145,7 +145,7 @@ smoke 的 `call()` 改走 `redteam_call`，并新增 tools/list ≤5、schema �
 - 新增 `scripts/check-assets.mjs`：校验资产是合法 UTF-8、无 BOM、LF 行尾、sha256 对齐记录
   的上游构建，并核对 6 个角色与 23 个技能齐全。资产再次同步上游时需更新脚本里的 sha256。
 
-## 0.6.0：靶标归档 / 恢复 / 删除（commit db8bede）
+## 0.5.1：靶标归档 / 恢复 / 删除（commit db8bede）
 
 上游 v1.8.18（#554）在演练台面板加了靶标管理：靶标列表旁可以归档、恢复、彻底删除。
 上游的实现是目录搬家——`RedteamStore.manageEngagements` 把靶标目录移到
@@ -198,4 +198,4 @@ smoke 新增 21 条断言覆盖整条链路：绑定中拒绝归档、解绑后�
 
 - 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
 - 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d` · 0.4.0 `dc1f313` · 0.5.0 `6707e35`
-  · 0.6.0 `db8bede`
+  · 0.5.1 `db8bede`
