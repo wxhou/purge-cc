@@ -174,6 +174,18 @@ smoke 新增 21 条断言覆盖整条链路：绑定中拒绝归档、解绑后�
 归档后不能写入、名字可复用、恢复不覆盖、创建时间不符拒绝归档、恢复后数据还在、确认名不符
 拒绝删除、删除后数据确实没了。
 
+## 0.5.2：README 补「装插件不等于装 preset」（commit 8fdbc31）
+
+README 的 Install 下新增 **After installing** 一节，写明：`/plugin install` 不会装 persona
+preset —— `prompt.compose` 只在 `~/.claude/purge-cc/persona.md` 存在时才注入 persona，而这个
+文件只有 `/purge preset install upstream` 会写；没跑它之前注入的只是内置的 `operation`
+preset（4 行 booster）。插件里也没有任何「首次运行自动装 preset」的逻辑。
+
+顺带列出三条命令（install upstream → preset status → 可选的 tuning autoContinue=on），并说明
+install 是原样把 `assets/upstream-default-prompt.md` 拷到 `persona.md`、写 `preset.json`、记一条
+`preset.install` 到 `audit.jsonl`；persona 每次 `prompt.compose` 都重读，下一个 prompt 就生效；
+`/purge preset uninstall` 退回内置 `operation`。纯文档改动，无代码变更。
+
 ## 验证基线
 
 - `claude plugin validate --strict`：通过
@@ -198,4 +210,4 @@ smoke 新增 21 条断言覆盖整条链路：绑定中拒绝归档、解绑后�
 
 - 0.2.0 `6b265c0` · 0.2.1 `c6b4c77` · 0.2.2 `1edf1da`/`1ec9c5e`
 - 0.2.3 `865474b` · 0.2.4 `155ccec` · 0.3.0 `1c7305d` · 0.4.0 `dc1f313` · 0.5.0 `6707e35`
-  · 0.5.1 `db8bede`
+  · 0.5.1 `db8bede` · 0.5.2 `8fdbc31`
