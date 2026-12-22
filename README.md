@@ -20,6 +20,18 @@ claude plugin marketplace add wxhou/purge-cc
 claude plugin install purge-cc@wxhou-plugins
 ```
 
+### After installing
+
+Installing the plugin does not install the persona preset. `prompt.compose` injects a persona only when `~/.claude/purge-cc/persona.md` exists, and only `/purge preset install upstream` writes that file. Until you run it, the plugin injects the built-in `operation` preset alone — the four-line Operation-first booster, not the upstream prompt. Nothing in the plugin installs a preset on first run.
+
+```
+/purge preset install upstream    # copy assets/upstream-default-prompt.md to ~/.claude/purge-cc/persona.md
+/purge preset status              # say which preset is active
+/purge tuning autoContinue=on     # optional: retry refused turns through the arm ladder
+```
+
+`/purge preset install upstream` copies the bundled upstream prompt to `persona.md` verbatim, writes `preset.json` and appends a `preset.install` entry to `audit.jsonl`. The persona is read on every `prompt.compose`, so it applies from the next prompt. `/purge preset uninstall` removes `persona.md` and the built-in `operation` preset is back.
+
 For local development, load the folder directly instead:
 
 ```bash
